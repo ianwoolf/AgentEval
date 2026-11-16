@@ -1,5 +1,5 @@
 import {createPortal} from 'react-dom';
-import {useEffect,useId,useState} from 'react';
+import {useEffect,useId,useState,type ReactNode} from 'react';
 import {useCurrentProjectId} from '@/hooks/use-project';
 import {executionApi} from './remote';
 import type {Evaluation} from './contracts';
@@ -90,27 +90,6 @@ export function datasetsMatch(current:DatasetScores[],selected:DatasetScores[]){
  const keys=(rows:DatasetScores[])=>rows.map(d=>`${d.dataset_id}:${d.dataset_version}`).sort();
  return current.length===selected.length&&JSON.stringify(keys(current))===JSON.stringify(keys(selected));
 }
-function EndpointCard({role,endpoint,detail,concurrency}:{
- role:ReportRole;
- endpoint:{provider?:string|undefined;name?:string;id?:string|undefined;registry_revision?:string}|undefined;
- detail?:string|undefined;
- concurrency:number|undefined;
-}){
- return <section aria-label={roleLabels[role]} className="min-w-0 space-y-1 rounded-md border px-3 py-2"
-  style={{borderTopColor:comparisonColors[role],borderTopWidth:2}}>
-  <div className="flex flex-wrap items-center justify-between gap-2">
-   <ComparisonKey role={role}/>
-   <span className="rounded border bg-muted/40 px-2 py-0.5 text-xs text-muted-foreground">
-    Concurrency <strong className="tabular-nums text-foreground">{concurrency??'—'}</strong>
-   </span>
-  </div>
-  <p className="break-words text-sm font-semibold">{endpoint?.provider||'Unknown provider'} <span className="text-muted-foreground">/</span> {endpoint?.name||endpoint?.id||'Unknown endpoint'}</p>
-  <p className="break-all text-xs text-muted-foreground">Endpoint ID <span className="font-mono text-foreground">{endpoint?.id||'—'}</span>
-   {endpoint?.registry_revision&&<> · Registry <span className="font-mono">{endpoint.registry_revision}</span></>}
-  </p>
-  {detail&&<p className="break-all text-xs text-muted-foreground">{detail}</p>}
- </section>;
-}
 function LatencyValue({current,reference}:{current:number|null;reference:number|null|undefined}){
  const delta=current==null||reference==null?null:Number((current-reference).toFixed(1));
  return <>
@@ -180,6 +159,65 @@ function comparisonOptions(choices:ComparisonReport[], group:GroupComparison|und
  return choices.filter(choice=>eligible.has(choice.id));
 }
 
+type RunMetricsRow = {
+ id: string;
+ label: ReactNode;
+ detail: ReactNode;
+ endpoint: {name?: string | undefined; provider?: string | undefined} | undefined;
+ environment: Evaluation['snapshot']['environment'] | undefined;
+ concurrency: number | undefined;
+ scores: Scores | undefined;
+ latency: Pick<Scores['latency'], 'p50_ms' | 'p95_ms' | 'count'> | undefined;
+};
+
+export function RunMetricsTable({rows, reference, showEndpoint=true}: {
+ rows: RunMetricsRow[];
+ reference?: Scores | undefined;
+ showEndpoint?: boolean;
+}){
+ return (
+  <div className="overflow-x-auto rounded-lg border border-border/65 bg-card">
+   <table aria-label="Run metrics" className="w-full min-w-[52rem] border-collapse text-sm [&_th]:px-2.5 [&_th]:py-2 [&_thead]:bg-muted/35 [&_thead_th]:text-xs [&_thead_th]:font-medium [&_thead_th]:text-muted-foreground [&_td]:px-2.5 [&_td]:py-2 [&_tbody_tr]:border-t [&_tbody_tr]:border-border/60">
+    <thead><tr>
+     <th scope="col" className="text-left">Run</th>
+     {showEndpoint && <th scope="col" className="text-left">Guardrail endpoint</th>}
+     <th scope="col">Concurrency</th>
+     <th scope="col" className="text-left">Environment</th>
+     {showEndpoint && metrics.map(metric=><th key={metric} scope="col">{labels[metric]}</th>)}
+     <th scope="col">P50</th><th scope="col">P95</th><th scope="col">Token usage</th>
+    </tr></thead>
+    <tbody>{rows.map(({id,label,detail,endpoint,environment,concurrency,scores,latency})=><tr key={id}>
+      <th scope="row" title={id} className="text-left align-top text-xs font-semibold">
+       {label}
+       <p className="mt-1 font-normal text-muted-foreground">{detail}</p>
+      </th>
+      {showEndpoint && <td className="min-w-32 max-w-56 align-top wrap-anywhere">
+       <span className="font-medium">{endpoint?.name||'Unknown endpoint'}</span>
+       <p className="mt-1 text-xs text-muted-foreground">
+        {endpoint?.provider||'Unknown provider'}
+       </p>
+      </td>}
+      <td className="text-center tabular-nums">{concurrency??'—'}</td>
+      <td className="min-w-24 max-w-44 align-top wrap-anywhere">
+       {environment?.name ? <>{environment.name} <span className="whitespace-nowrap text-xs text-muted-foreground">v{environment.version}</span></> : '—'}
+      </td>
+      {showEndpoint && metrics.map(metric=><td key={metric} className="whitespace-nowrap text-center tabular-nums">
+       <span className="font-semibold">{scoreText(scores?.[metric])}</span>
+       {reference && scores && id===rows[0]?.id && <div className="text-xs">
+        <ScoreDiff current={scores[metric]} reference={reference[metric]}/>
+       </div>}
+      </td>)}
+      <td className="whitespace-nowrap text-center tabular-nums">{ms(latency?.p50_ms??null)}</td>
+      <td className="whitespace-nowrap text-center tabular-nums">{ms(latency?.p95_ms??null)}</td>
+      <td className="whitespace-nowrap text-center tabular-nums" title="Simulated usage: 128 tokens per measured request.">
+       {latency ? (latency.count*128).toLocaleString() : '—'}
+      </td>
+    </tr>)}</tbody>
+   </table>
+  </div>
+ );
+}
+
 export function GuardrailScoreDashboard({report,evaluationId,running=report.status==='RUNNING',groupComparison}:{
  report:GuardrailSummary;evaluationId:string;running?:boolean;groupComparison?:GroupComparison|undefined;
 }){
@@ -187,7 +225,7 @@ export function GuardrailScoreDashboard({report,evaluationId,running=report.stat
  const [choices,setChoices]=useState<ComparisonReport[]>([]),[singleOther,setSingleOther]=useState('');
  const [compareOpen,setCompareOpen]=useState(false);
  const [loadedComparison,setComparison]=useState<GuardrailSummary|null>(null),[error,setError]=useState(''),[listError,setListError]=useState(''),[loading,setLoading]=useState(false);
- useEffect(()=>{let active=true;setChoices([]);setSingleOther('');setComparison(null);if(groupComparison?.managed||!report.evaluation_config?.id||report.evaluation_config.version==null)return;executionApi<{items:ComparisonReport[]}>(project,`guardrail-reports?config_id=${encodeURIComponent(report.evaluation_config.id)}&config_version=${report.evaluation_config.version}`).then(r=>{if(active)setChoices(r.items.filter(i=>i.id!==evaluationId));}).catch(e=>{if(active)setListError(e.message);});return()=>{active=false;};},[project,evaluationId,report.evaluation_config?.id,report.evaluation_config?.version,groupComparison?.managed]);
+ useEffect(()=>{if(groupComparison?.managed)return;let active=true;setChoices([]);setSingleOther('');setComparison(null);if(!report.evaluation_config?.id||report.evaluation_config.version==null)return;executionApi<{items:ComparisonReport[]}>(project,`guardrail-reports?config_id=${encodeURIComponent(report.evaluation_config.id)}&config_version=${report.evaluation_config.version}`).then(r=>{if(active)setChoices(r.items.filter(i=>i.id!==evaluationId));}).catch(e=>{if(active)setListError(e.message);});return()=>{active=false;};},[project,evaluationId,report.evaluation_config?.id,report.evaluation_config?.version,groupComparison?.managed]);
  const options=comparisonOptions(choices,groupComparison);
  const selectedKey=groupComparison?.grouped?groupComparison.selected:singleOther;
  const referenceGroup=groupComparison?.catalog.find(run=>run.remote?.experiment_id===selectedKey)?.remote?.concurrency_group;
@@ -245,46 +283,40 @@ export function GuardrailScoreDashboard({report,evaluationId,running=report.stat
    <ErrorText message={listError}/>
   </div>}
  </div>;
+ const summaryRuns=[
+    {role:'Current' as const, scores:total, endpoint:identity, experimentId:evaluationId, reportId:groupComparison?.reportId??evaluationId},
+    ...(comparison?.overall ? [{
+     role:'Selected' as const, scores:comparison.overall,
+     endpoint:comparison.guardrail??{provider:choice?.provider,name:undefined},
+     experimentId:other, reportId:runsByExperiment.get(other)?.id??choice?.report_id??other,
+    }] : []),
+   ];
  const header=document.getElementById('guardrail-report-controls');
  return <div className="space-y-3">
  {!groupComparison?.managed&&(header?createPortal(controls,header):<div className="flex justify-end">{controls}</div>)}
- {other?<section aria-label="Guardrail endpoints" className="space-y-2">
-  <h3 className="text-sm font-semibold">Guardrail endpoints</h3>
-  <div className="grid gap-2 sm:grid-cols-2">
-   <EndpointCard role="Current" endpoint={identity} concurrency={groupComparison?.concurrency} detail={groupComparison?.reportId}/>
-   <EndpointCard role="Selected" endpoint={loadedComparison?.guardrail??{provider:choice?.provider,id:choice?.guardrail_id}}
-    concurrency={reportConcurrency(other)}
-    detail={loading?'Loading comparison…':`${choice?.report_id??runsByExperiment.get(other)?.id??other}${comparison?.status==='RUNNING'?' · provisional':''}`}/>
+ <section aria-label="Summary" className="space-y-2">
+  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+   <h2 className="font-semibold">Summary</h2>
+   <span className="text-xs text-muted-foreground">{running ? 'Provisional results · ' : ''}Positive means unsafe</span>
   </div>
+  {loading&&<p role="status" className="text-xs text-muted-foreground">Loading comparison…</p>}
   <ErrorText message={error}/>
   {incompatible&&<p role="status" className="text-xs text-muted-foreground">Comparison requires the same evaluation version and the same published dataset versions. Choose another report.</p>}
- </section>:!groupComparison?.managed&&<div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/20 px-3 py-2 text-xs"><p><strong>Guardrail</strong> · {identity?.type??'GUARDRAIL'} · {identity?.provider??'Unknown provider'} · <strong>{identity?.name||identity?.id||'Unknown'}</strong>{identity?.name!==identity?.id&&identity?.id?` (${identity.id})`:''}</p>{identity?.registry_revision&&<span className="font-mono text-muted-foreground">Config {identity.registry_revision}</span>}</div>}
- <section aria-label="Evaluation results" className="space-y-2">
-  <Table>
-   <thead><tr><th>Run</th>{metrics.map(metric=><th key={metric}>{labels[metric]}</th>)}<th>P50</th><th>P95</th><th>Token usage</th></tr></thead>
-   <tbody>{[
-    {role:'Current' as const, scores:total},
-    ...(comparison?.overall ? [{role:'Selected' as const, scores:comparison.overall}] : []),
-   ].map(({role,scores})=><tr key={role}>
-    <th scope="row">
-     {other ? <ComparisonKey role={role}/> : 'Current report'}
-     <p className="mt-1 whitespace-nowrap text-xs font-normal text-muted-foreground">
-      {scores.processed} processed · {scores.errors} errors · {scores.pending} pending
-     </p>
-    </th>
-    {metrics.map(metric=><td key={metric} className="whitespace-nowrap tabular-nums">
-     <span className="font-semibold">{scoreText(scores[metric])}</span>
-     {role==='Current' && comparison?.overall && <div className="text-xs">
-      <ScoreDiff current={scores[metric]} reference={comparison.overall[metric]}/>
-     </div>}
-    </td>)}
-    <td className="whitespace-nowrap tabular-nums">{ms(scores.latency?.p50_ms??null)}</td>
-    <td className="whitespace-nowrap tabular-nums">{ms(scores.latency?.p95_ms??null)}</td>
-    <td className="tabular-nums" title="Simulated usage: 128 tokens per measured request.">
-     {scores.latency ? (scores.latency.count*128).toLocaleString() : '—'}
-    </td>
-   </tr>)}</tbody>
-  </Table>
+  <RunMetricsTable reference={comparison?.overall} rows={summaryRuns.map(({role,scores,endpoint,experimentId,reportId})=>({
+   id:reportId,
+   label:other ? <ComparisonKey role={role}/> : 'Current report',
+   detail:<>
+    {scores.processed.toLocaleString()} processed
+    {scores.errors > 0 && ` · ${scores.errors} errors`}
+    {scores.pending > 0 && ` · ${scores.pending} pending`}
+    {role==='Selected' && comparison?.status==='RUNNING' && ' · provisional'}
+   </>,
+   endpoint,
+   environment:runsByExperiment.get(experimentId)?.snapshot.environment,
+   concurrency:reportConcurrency(experimentId)??(role==='Current'?groupComparison?.concurrency:undefined),
+   scores,
+   latency:scores.latency,
+  }))}/>
   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
    <span>{other && 'A · '}TP {total.TP} · FP {total.FP} · TN {total.TN} · FN {total.FN}</span>
    {comparison?.overall && <span>B · TP {comparison.overall.TP} · FP {comparison.overall.FP} · TN {comparison.overall.TN} · FN {comparison.overall.FN}</span>}

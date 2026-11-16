@@ -12,7 +12,7 @@ import { ReportsPage } from '@/features/evaluation-workbench/reports-page';
 import { evaluationRuntime } from '@/features/evaluation-workbench/runtime';
 import '../styles.css';
 
-const pages = [['catalog', 'Evaluation'], ['datasets', 'Datasets'], ['scorers', 'Scorers'], ['environments', 'Environments'], ['reports', 'Reports']] as const;
+const pages = [['catalog', 'Evaluation'], ['datasets', 'Datasets'], ['scorers', 'Evaluators'], ['environments', 'Environments'], ['reports', 'Reports']] as const;
 function Shell() {
   const projectId = evaluationRuntime().projectId;
   const [admin,setAdmin]=useState(false);

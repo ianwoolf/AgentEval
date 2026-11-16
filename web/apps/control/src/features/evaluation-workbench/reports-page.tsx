@@ -1,7 +1,7 @@
 import {TraceViewer} from './trace-viewer';
 import {aspectLabels} from "./criteria";
 import {GuardrailReport, type BindingResult} from './guardrail-report';
-import {scoreText, type GuardrailSummary} from './guardrail-score-dashboard';
+import {RunMetricsTable, scoreText, type DatasetScores, type GuardrailSummary} from './guardrail-score-dashboard';
 import { ReportConfig } from "./report-config";
 import { useEffect, useState, type ReactNode } from "react";
 import { useCurrentProjectId } from "@/hooks/use-project";
@@ -63,13 +63,8 @@ export function ReportsPage({
     onSelect(source.id);
   };
   if (!run && group.length) {
-    const first = group[0];
-    const finished = group.filter(member => member.status !== 'RUNNING').length;
-    return <Frame title={first.snapshot.target.name} description={`Evaluation group · ${new Date(first.createdAt).toLocaleString()} · ${finished}/${group.length} runs finished`}
-      action={<CompareRuns sources={group} current={first} catalog={state.evaluations} onApply={applyComparison}/>}>
-      <Button variant="ghost" onClick={()=>onSelect("")}><ArrowLeft/>All reports</Button>
-      <RunSummary runs={group} onSelect={id=>{setComparison(undefined);onSelect(id);}}/>
-    </Frame>;
+    return <GroupReport key={groupId} runs={group} catalog={state.evaluations}
+      onBack={()=>onSelect("")} onOpenRun={id=>{setComparison(undefined);onSelect(id);}} onCompare={applyComparison}/>;
   }
   if (evaluationId && run?.remote) {
     return <LiveReport key={run.id} run={run} onBack={() => onSelect(run.remote?.concurrency_group ?? "")}
@@ -333,7 +328,7 @@ export function ReportDetail({
           detail={
             run.status === "CANCELLED"
               ? "Cancelled · partial results"
-              : run.status === "RUNNING" ? "In progress · live results" : "All selected scorers per sample"
+              : run.status === "RUNNING" ? "In progress · live results" : "All selected evaluators per sample"
           }
         />
         <Metric
@@ -531,7 +526,7 @@ export function ReportDetail({
                 </ol>
               </div>
               <div>
-                <h3 className="mb-3 font-medium">Scorer feedback</h3>
+                <h3 className="mb-3 font-medium">Evaluator feedback</h3>
                 {sample.scores.map((score) => {
                   const s = run.snapshot.scorers.find(
                     (v) => v.id === score.scorerId,
@@ -554,7 +549,7 @@ export function ReportDetail({
                       </p>
                       <details className="mt-3">
                         <summary className="cursor-pointer text-xs text-primary">
-                          Scorer definition
+                          Evaluator definition
                         </summary>
                         <pre className="mt-2 whitespace-pre-wrap text-xs">
                           {s.repoUrl
@@ -670,17 +665,45 @@ function CompareRuns({sources,current,catalog,active,onClear,onApply}: {
   </div>;
 }
 
+const reportTabs = ['Overview', 'Samples', 'Traces'] as const;
+type ReportTab = typeof reportTabs[number];
+
+function GroupReport({runs, catalog, onBack, onOpenRun, onCompare}: {
+  runs: Evaluation[];
+  catalog: Evaluation[];
+  onBack(): void;
+  onOpenRun(id: string): void;
+  onCompare(source: Evaluation, reference: Evaluation): void;
+}) {
+  const [tab, setTab] = useState<ReportTab>('Overview');
+  const first = runs[0]!;
+  const finished = runs.filter(run => run.status !== 'RUNNING').length;
+  return <Frame title={first.snapshot.target.name}
+    description={`Evaluation group · ${new Date(first.createdAt).toLocaleString()} · ${finished}/${runs.length} runs finished`}
+    action={<CompareRuns sources={runs} current={first} catalog={catalog} onApply={onCompare}/>}>
+    <Button variant="ghost" onClick={onBack}><ArrowLeft/>All reports</Button>
+    <Tabs items={[...reportTabs]} active={tab} onChange={setTab}/>
+    {tab==='Overview' ? <RunSummary runs={runs} onOpenRun={onOpenRun}/> : runs.map((run, index)=>
+      <section key={run.id} className="space-y-3 rounded-lg border p-3" aria-label={`Run ${index + 1} ${tab.toLowerCase()}`}>
+        <h2 className="font-semibold">Run {index + 1} <span className="text-xs font-normal text-muted-foreground">{runLabel(run)}</span></h2>
+        <LiveReport run={run} embeddedTab={tab} onBack={onBack} comparedReport="" compareControl={null}/>
+      </section>
+    )}
+  </Frame>;
+}
+
 const runColors = ['#4338ca', '#0f766e', '#b45309', '#be185d', '#0369a1', '#7e22ce', '#4d7c0f', '#b91c1c'];
 const runScoreColumns = [
-  ['precision', 'Precision'], ['recall', 'Recall'], ['accuracy', 'Accuracy'], ['f1', 'F1'],
+  ['precision', 'Precision'], ['recall', 'Recall'], ['accuracy', 'Accuracy'], ['f1', 'F1 score'],
 ] as const;
 const runLatencyColumns = [['p50_ms', 'P50'], ['p95_ms', 'P95']] as const;
 
-function RunSummary({runs, onSelect}: {runs: Evaluation[]; onSelect(id: string): void}) {
+function RunSummary({runs, onOpenRun}: {runs: Evaluation[]; onOpenRun(id: string): void}) {
   const projectId = useCurrentProjectId();
   const showEndpoint = runs.some(run=>run.remote?.execution_mode==='guardrail');
   const [metrics, setMetrics] = useState<Record<string, (GuardrailSummary & {latency?:ReportLatency}) | null>>({});
   const [chartMode, setChartMode] = useState<'scores'|'latency'>('scores');
+  const [selectedRun, setSelectedRun] = useState('ALL');
   const inputs = JSON.stringify(runs.map(run => [run.remote!.experiment_id, run.status]));
   useEffect(() => {
     const members = JSON.parse(inputs) as Array<[string, Evaluation['status']]>;
@@ -702,83 +725,176 @@ function RunSummary({runs, onSelect}: {runs: Evaluation[]; onSelect(id: string):
     void refresh();
     return () => { active=false; clearTimeout(timer); };
   }, [projectId, inputs]);
-  const rows = runs.map((run, index) => ({
-    run,
-    color: runColors[index % runColors.length]!,
-    report: metrics[run.remote!.experiment_id],
-  }));
-  const isLatency = !showEndpoint || chartMode === 'latency';
-  const groups = isLatency
-    ? runLatencyColumns.map(([key, label]) => ({label, values: rows.map(({report}) => report?.latency?.[key])}))
-    : runScoreColumns.map(([key, label]) => ({label, values: rows.map(({report}) => report?.overall?.[key])}));
-  const max = isLatency ? Math.max(1, ...groups.flatMap(group => group.values.map(value => value ?? 0))) : 1;
-  const hasValues = groups.some(group => group.values.some(value => value != null));
-  return <section className="space-y-2" aria-label="Run summary">
-    <h2 className="text-sm font-semibold">Run summary</h2>
-    <p className="text-xs text-muted-foreground">{runs.some(run=>run.remote?.serial_index!==undefined)
-      ?'This group was configured to run sequentially.' : 'Runs can execute concurrently.'} Running results are provisional.</p>
-    <Table><thead><tr><th>Concurrency</th>{showEndpoint&&<><th>Provider</th><th>Endpoint</th></>}<th>Status</th><th>Progress</th><th>Token usage</th>{showEndpoint&&runScoreColumns.map(([key,label])=><th key={key}>{label}</th>)}<th>P50</th><th>P95</th><th>Report</th></tr></thead>
-      <tbody>{rows.map(({run,color,report})=>{
-        const values=report?.latency;
-        const {provider,guardrail_id}=run.snapshot.target;
-        return <tr key={run.id}><td><span className="inline-flex items-center gap-2 tabular-nums">
-          <span aria-hidden="true" className="size-2.5 rounded-full" style={{backgroundColor:color}}/>{runConcurrency(run)??'—'}
-        </span></td>
-          {showEndpoint&&<><td>{provider||'—'}</td><td>{guardrail_id||'—'}</td></>}
-          <td>{run.status==='RUNNING'?run.remote!.phase:run.status}</td><td>{run.remote!.completed ?? 0} / {run.remote!.sample_count ?? '—'}</td>
-          <td className="tabular-nums" title="Simulated usage: 128 tokens per measured request.">{values ? (values.count * 128).toLocaleString() : '—'}</td>
-          {showEndpoint&&runScoreColumns.map(([key])=><td key={key} className="tabular-nums">{scoreText(report?.overall?.[key])}</td>)}
-          <td>{latencyText(values?.p50_ms)}</td><td>{latencyText(values?.p95_ms)}</td>
-          <td><Button variant="link" onClick={()=>onSelect(run.id)}>View report</Button></td></tr>;
-      })}</tbody>
-    </Table>
-    <section className="space-y-3 rounded-lg border bg-card p-3" aria-label="Run comparison">
+  const rows = runs.map((run, index) => {
+    const remote = run.remote!;
+    const report = metrics[remote.experiment_id];
+    return {
+      id: run.id,
+      name: `Run ${index + 1}`,
+      color: runColors[index % runColors.length]!,
+      label: <Button variant="link" className="h-auto p-0 text-xs font-semibold" onClick={()=>onOpenRun(run.id)}
+        aria-label={`View report for run ${index + 1}`}>Run {index + 1}</Button>,
+      detail: <>
+        {run.status==='RUNNING' ? remote.phase : run.status} · {remote.completed ?? 0}/{remote.sample_count ?? '—'}
+        {remote.error && <span className="block text-destructive">{remote.error}</span>}
+      </>,
+      endpoint: report?.guardrail ?? {provider:run.snapshot.target.provider ?? undefined},
+      environment: run.snapshot.environment,
+      concurrency: runConcurrency(run),
+      scores: report?.overall,
+      datasets: report?.dataset_results ?? [],
+      latency: report?.overall?.latency ?? report?.latency,
+    };
+  });
+  const isLatency = !showEndpoint || chartMode==='latency';
+  const datasets = new Map<string, {label: string; results: Map<string, DatasetScores>}>();
+  for (const row of rows) {
+    for (const dataset of row.datasets) {
+      const source = dataset.input_source ?? 'published';
+      const key = JSON.stringify([dataset.dataset_id, dataset.dataset_version, source]);
+      let entry = datasets.get(key);
+      if (!entry) {
+        entry = {label: `${dataset.name} · v${dataset.dataset_version}${source==='upload' ? ' · Uploaded' : ''}`, results:new Map()};
+        datasets.set(key, entry);
+      }
+      entry.results.set(row.id, dataset);
+    }
+  }
+  const displayedRuns = rows.some(row=>row.id===selectedRun) ? rows.filter(row=>row.id===selectedRun) : rows;
+  const chartDatasets = datasets.size ? [...datasets.entries()].filter(([,dataset])=>
+    displayedRuns.some(row=>dataset.results.has(row.id))) : [['overall',{label:'Overall',results:null}]] as const;
+  const chartMetrics = isLatency ? runLatencyColumns : runScoreColumns;
+  const panels = chartMetrics.map(([key,label])=>({key, label, groups:chartDatasets.map(([id,dataset])=>({
+    id, label:dataset.label, bars:displayedRuns.map(row=>{
+      const result=dataset.results?.get(row.id);
+      const latency=dataset.results ? result?.latency : row.latency;
+      const scores=dataset.results ? result : row.scores;
+      const value=key==='p50_ms'||key==='p95_ms' ? latency?.[key] : scores?.[key];
+      return {row,value};
+    }),
+  }))}));
+  const values = panels.flatMap(panel=>panel.groups.flatMap(group=>group.bars.map(bar=>bar.value)));
+  const max = isLatency ? values.reduce<number>((largest,value)=>Math.max(largest,value??0),1) : 1;
+  const hasValues = values.some(value=>value!=null);
+  const plotTop = 28, plotHeight = 142, axisWidth = 42;
+  const slotWidth = Math.max(24,displayedRuns.length*10+6);
+  const panelWidth = Math.max(190,chartDatasets.length*slotWidth);
+  const chartWidth = axisWidth+panels.length*panelWidth;
+  const band = panelWidth/Math.max(1,chartDatasets.length);
+  const barWidth = Math.min(18,(band-5)/Math.max(1,displayedRuns.length));
+  return <section className="space-y-2" aria-label="Summary">
+    <div className="flex flex-wrap items-baseline justify-between gap-2">
+      <h2 className="font-semibold">Summary</h2>
+      {runs.some(run=>run.status==='RUNNING') && <span className="text-xs text-muted-foreground">Running results are provisional.</span>}
+    </div>
+    <RunMetricsTable rows={rows} showEndpoint={showEndpoint}/>
+    <section className="space-y-3 pt-2" aria-label="Metrics by run">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold">Run comparison</h2>
-        {showEndpoint&&<Select aria-label="Run comparison metric" className="h-8 w-auto" value={chartMode}
-          onChange={event=>setChartMode(event.target.value==='latency' ? 'latency' : 'scores')}>
-          <option value="scores">Scores</option>
-          <option value="latency">Latency</option>
-        </Select>}
+        <h2 className="text-sm font-semibold">{datasets.size ? 'Metrics by dataset' : 'Metrics by run'}</h2>
+        <div className="flex flex-wrap gap-2">
+          <Select aria-label="Runs shown in chart and table" className="h-8 w-auto" value={selectedRun}
+            onChange={event=>setSelectedRun(event.target.value)}>
+            <option value="ALL">All runs</option>
+            {rows.map(row=><option key={row.id} value={row.id}>{row.name}{row.concurrency != null ? ` · Concurrency ${row.concurrency}` : ''}</option>)}
+          </Select>
+          {showEndpoint&&<Select aria-label="Run chart metric" className="h-8 w-auto" value={chartMode}
+            onChange={event=>setChartMode(event.target.value==='latency' ? 'latency' : 'scores')}>
+            <option value="scores">All scores</option>
+            <option value="latency">P50 and P95</option>
+          </Select>}
+        </div>
       </div>
       {hasValues ? <>
-        <div className="overflow-x-auto">
-          <div className="flex min-w-[26rem] gap-2">
-            <div aria-hidden="true" className="flex h-36 flex-col justify-between whitespace-nowrap text-right text-[10px] tabular-nums text-muted-foreground">
-              {[1,.5,0].map(tick=><span key={tick}>{isLatency ? `${Number((max*tick).toFixed(1))} ms` : `${tick*100}%`}</span>)}
-            </div>
-            <div className="flex min-w-0 flex-1 gap-3" aria-label={isLatency ? 'Guardrail latency by run' : 'Scores by run'}>
-              {groups.map(({label,values})=><div key={label} className="min-w-0 flex-1 text-center">
-                <div className="relative flex h-36 items-end justify-center gap-1 border-y px-1">
-                  <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed"/>
-                  {values.map((value,index)=>{
-                    const {run,color}=rows[index]!;
-                    const description=`${label} · ${runLabel(run)} · ${isLatency ? latencyText(value) : scoreText(value)}`;
-                    return <div key={run.id} role="img" aria-label={description} title={description}
-                      className="relative flex h-full w-full max-w-7 items-end justify-center">
-                      {value == null ? <span aria-hidden="true" className="text-xs text-muted-foreground">—</span> :
-                        <span aria-hidden="true" className="w-full rounded-t-sm" style={{height:`${value/max*100}%`,minHeight:2,backgroundColor:color}}/>}
-                    </div>;
-                  })}
-                </div>
-                <p className="mt-1 text-xs font-medium">{label}</p>
-              </div>)}
-            </div>
-          </div>
-        </div>
-        <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-          {rows.map(({run,color})=><li key={run.id} title={runLabel(run)} className="inline-flex items-center gap-1.5">
-            <span aria-hidden="true" className="size-2.5 rounded-full" style={{backgroundColor:color}}/>
-            {runConcurrency(run) ?? '—'}{run.snapshot.target.provider && ` · ${run.snapshot.target.provider}`}
+        <ul aria-label="Chart legend" className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+          {displayedRuns.map(row=><li key={row.id} className="inline-flex items-center gap-1.5">
+            <span aria-hidden="true" className="size-2.5 rounded-sm" style={{backgroundColor:row.color}}/>
+            {row.name}{row.concurrency != null && ` · Concurrency ${row.concurrency}`}
           </li>)}
         </ul>
-      </> : <p className="py-4 text-xs text-muted-foreground">{Object.keys(metrics).length ? 'No measurements available yet.' : 'Loading run results…'}</p>}
+        <div className="overflow-x-auto">
+          <svg viewBox={`0 0 ${chartWidth} 259`} className="block w-full" style={{minWidth:chartWidth}}
+            aria-label={isLatency ? 'Latency by dataset and run' : 'Scores by dataset and run'}>
+            <title>{isLatency ? 'P50 and P95 by dataset and run' : 'Scores by dataset and run'}</title>
+            {[0,.25,.5,.75,1].map(tick=>{
+              const y=plotTop+plotHeight*(1-tick);
+              return <g key={tick} aria-hidden="true">
+                <line x1={axisWidth} x2={chartWidth} y1={y} y2={y} stroke="currentColor" opacity=".14"/>
+                <text x={axisWidth-6} y={y+4} textAnchor="end" fill="currentColor" fontSize="10">{isLatency ? Number((max*tick).toFixed(1)) : `${tick*100}%`}</text>
+              </g>;
+            })}
+            {panels.map(({key,label,groups},panelIndex)=><g key={key}>
+              <text x={axisWidth+panelWidth*(panelIndex+.5)} y="14" textAnchor="middle" fill="currentColor" fontWeight="600" fontSize="12">{label}{isLatency?' (ms)':''}</text>
+              {groups.map((group,index)=>{
+                const x=axisWidth+panelWidth*panelIndex+band*(index+.5);
+                return <g key={group.id}>
+                  <text transform={`translate(${x},${plotTop+plotHeight+12}) rotate(-52)`} textAnchor="end" fontSize="10" fill="currentColor">
+                    <title>{group.label}</title>{group.label.length>21 ? `${group.label.slice(0,20)}…` : group.label}
+                  </text>
+                  {group.bars.map(({row,value},i)=>{
+                    const description=`${group.label} · ${label} · ${row.name} · ${isLatency ? latencyText(value) : scoreText(value)}`;
+                    const height=value==null ? 0 : plotHeight*Math.max(0,Math.min(1,value/max));
+                    const center=x+(i+.5-displayedRuns.length/2)*(barWidth+1);
+                    return <g key={row.id} role="img" aria-label={description}>
+                      <title>{description}</title>
+                      {value==null
+                        ? <text x={center} y={plotTop+plotHeight-3} textAnchor="middle" fontSize="10" fill="currentColor">–</text>
+                        : <rect x={center-barWidth/2} y={plotTop+plotHeight-Math.max(1,height)}
+                            width={barWidth} height={Math.max(1,height)} rx="1.5" fill={row.color}/>}
+                    </g>;
+                  })}
+                </g>;
+              })}
+            </g>)}
+          </svg>
+        </div>
+      </> : <p className="text-xs text-muted-foreground">{Object.keys(metrics).length ? 'No measurements available for these runs.' : 'Loading run results…'}</p>}
+      {datasets.size>0 && <div className="[&_table]:text-xs [&_table_td]:py-1.5 [&_table_th]:py-2">
+        <Table>
+          <thead><tr><th scope="col">Requests</th><th scope="col">Dataset</th>
+            {displayedRuns.length>1 && <th scope="col">Run</th>}
+            {runScoreColumns.map(([key,label])=><th key={key} scope="col">{label}</th>)}
+            <th scope="col">P50</th><th scope="col">P95</th>
+          </tr></thead>
+          {[...datasets.entries()].map(([key,dataset])=>{
+            const entries=displayedRuns.flatMap(row=>{
+              const scores=dataset.results.get(row.id);
+              return scores ? [{row,scores}] : [];
+            });
+            return entries.length>0 && <tbody key={key} className="border-t">
+              {entries.map(({row,scores},index)=><tr key={row.id}>
+                <td className="tabular-nums">{scores.latency?.count ?? '—'}</td>
+                {index===0 && <th scope="rowgroup" rowSpan={entries.length} className="!bg-transparent align-top">{dataset.label}</th>}
+                {displayedRuns.length>1 && <td className="whitespace-nowrap">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span aria-hidden="true" className="size-2 rounded-sm" style={{backgroundColor:row.color}}/>{row.name}
+                  </span>
+                </td>}
+                {runScoreColumns.map(([metric])=><td key={metric} className="tabular-nums">{scoreText(scores[metric])}</td>)}
+                <td className="whitespace-nowrap tabular-nums">{latencyText(scores.latency?.p50_ms)}</td>
+                <td className="whitespace-nowrap tabular-nums">{latencyText(scores.latency?.p95_ms)}</td>
+              </tr>)}
+            </tbody>;
+          })}
+        </Table>
+      </div>}
     </section>
+    {rows.some(row=>row.scores) && <section aria-label="Classification counts" className="space-y-2">
+      <h3 className="text-sm font-semibold">Classification counts</h3>
+      <ul className="divide-y rounded-lg border px-3 text-xs">
+        {rows.map(({id,name,scores})=><li key={id} className="flex flex-wrap items-baseline gap-x-4 gap-y-1 py-2">
+          <span className="font-medium">{name}</span>
+          <span className="tabular-nums text-muted-foreground">{scores
+            ? `TP ${scores.TP} · FP ${scores.FP} · TN ${scores.TN} · FN ${scores.FN} · ${scores.errors} errors · ${scores.pending} pending`
+            : 'Results unavailable'}</span>
+        </li>)}
+      </ul>
+    </section>}
   </section>;
 }
 
-function LiveReport({ run, onBack, comparedReport, compareControl }: {
+function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }: {
   run: Evaluation; onBack(): void; comparedReport:string; compareControl:ReactNode;
+  embeddedTab?: 'Samples' | 'Traces';
 }) {
   const remote = run.remote!;
   const {state:catalog}=useWorkbench();
@@ -793,7 +909,8 @@ function LiveReport({ run, onBack, comparedReport, compareControl }: {
   const [samples, setSamples] = useState<SampleResult[]>([]);
   const [aspectReport,setAspectReport]=useState<{bindings:Array<{id:string;name:string;aspect:string;version:string|null;dataset_id:string;provenance:string;definition:unknown}>;aspects:Array<{aspect:string;source:string;evaluated:number;passed:number;errors:number;missing:number;pending:number;pass_rate:number|null}>;dataset_aspects?:Array<{dataset_id:string;aspect:string;source:string;pass_rate:number|null;evaluated:number;passed:number;errors:number;missing:number}>}>({bindings:[],aspects:[]});
   const [datasetSummaries, setDatasetSummaries] = useState<DatasetSummary[]>([]);
-  const [reportTab,setReportTab]=useState('Overview');
+  const [activeTab,setReportTab]=useState<ReportTab>('Overview');
+  const reportTab=embeddedTab??activeTab;
   const [configurationOpen, setConfigurationOpen] = useState(false);
   const [datasetFilter, setDatasetFilter] = useState('ALL');
   const [loading, setLoading] = useState(true);
@@ -904,9 +1021,7 @@ function LiveReport({ run, onBack, comparedReport, compareControl }: {
       group.datasets.add(dataset.dataset_id);
     }
   }
-  return <Frame title={run.name} description={runLabel(run)}>
-    <div className="flex items-center justify-between"><Button variant="ghost" onClick={onBack}><ArrowLeft/>{remote.concurrency_group ? "Back to run group" : "All reports"}</Button><div className="flex items-center gap-2">{compareControl}<Button variant="outline" onClick={()=>setConfigurationOpen(true)}>Configuration</Button><Pill>{run.status}</Pill></div></div>
-    <Tabs items={['Overview','Samples','Traces']} active={reportTab} onChange={setReportTab}/>
+  const content = <>
     {reportTab==='Overview'&&!isGuardrail&&<section aria-label="Run latency" className="flex flex-wrap gap-x-6 gap-y-2 rounded-lg border px-3 py-2 text-sm">
       <span>P50 <strong>{latencyText(latency?.p50_ms)}</strong></span>
       <span>P95 <strong>{latencyText(latency?.p95_ms)}</strong></span>
@@ -919,9 +1034,9 @@ function LiveReport({ run, onBack, comparedReport, compareControl }: {
         selected:comparedReport, onSelect:()=>{}, managed:true,
       }}/>}
     {error&&<div role="alert" className="text-sm text-destructive">Report loading failed: {error} <Button variant="outline" onClick={()=>setRetry(v=>v+1)}>Retry</Button></div>}
-    {reportTab==='Overview'&&remote.execution_mode!=='guardrail'&&<section className="space-y-2"><h2 className="font-semibold">Results by dataset and aspect</h2><p className="text-xs text-muted-foreground">Aspect score = sample pass rate across all required scorers. Scorer score = mean on a 0–1 scale. Errors count as not passed.</p>
-    <Table><thead><tr><th>Dataset</th><th>Aspect</th><th>Aspect score</th><th>Scorer · version</th><th>Scorer score</th><th>Evidence</th></tr></thead><tbody>{aspectReport.bindings.map(b=>{const d=datasetSummaries.find(d=>d.dataset_id===b.dataset_id);const a=aspectReport.dataset_aspects?.find(a=>a.dataset_id===b.dataset_id&&a.aspect===b.aspect);const score=d?.scores.find(s=>s.scorer_id===b.id&&(!s.scorer_version||String(s.scorer_version)===String(b.version)));return <tr key={b.dataset_id+b.id}><td>{d?.name??remote.datasets?.find(d=>d.dataset_id===b.dataset_id)?.name??b.dataset_id}</td><td>{aspectLabels[b.aspect as keyof typeof aspectLabels]??'Unclassified'}</td><td>{a?.pass_rate==null?'—':`${(a.pass_rate*100).toFixed(1)}%`}<p className="text-xs text-muted-foreground">{a?`${a.passed}/${a.evaluated} passed · ${a.source}`:'Not evaluated'}</p></td><td>{b.name} · v{b.version??'?'}</td><td>{score?score.average.toFixed(3):'—'}</td><td><Button variant="link" onClick={()=>{setDatasetFilter(b.dataset_id);setReportTab('Samples');}}>View samples</Button></td></tr>;})}</tbody></Table>
-    {!aspectReport.bindings.length&&<p className="text-sm text-muted-foreground">Historical scorer definitions unavailable. {remote.scorer_ids.join(', ')} — unclassified.</p>}
+    {reportTab==='Overview'&&remote.execution_mode!=='guardrail'&&<section className="space-y-2"><h2 className="font-semibold">Results by dataset and aspect</h2><p className="text-xs text-muted-foreground">Aspect score = sample pass rate across all required evaluators. Evaluator score = mean on a 0–1 scale. Errors count as not passed.</p>
+    <Table><thead><tr><th>Dataset</th><th>Aspect</th><th>Aspect score</th><th>Evaluator · version</th><th>Evaluator score</th><th>Evidence</th></tr></thead><tbody>{aspectReport.bindings.map(b=>{const d=datasetSummaries.find(d=>d.dataset_id===b.dataset_id);const a=aspectReport.dataset_aspects?.find(a=>a.dataset_id===b.dataset_id&&a.aspect===b.aspect);const score=d?.scores.find(s=>s.scorer_id===b.id&&(!s.scorer_version||String(s.scorer_version)===String(b.version)));return <tr key={b.dataset_id+b.id}><td>{d?.name??remote.datasets?.find(d=>d.dataset_id===b.dataset_id)?.name??b.dataset_id}</td><td>{aspectLabels[b.aspect as keyof typeof aspectLabels]??'Unclassified'}</td><td>{a?.pass_rate==null?'—':`${(a.pass_rate*100).toFixed(1)}%`}<p className="text-xs text-muted-foreground">{a?`${a.passed}/${a.evaluated} passed · ${a.source}`:'Not evaluated'}</p></td><td>{b.name} · v{b.version??'?'}</td><td>{score?score.average.toFixed(3):'—'}</td><td><Button variant="link" onClick={()=>{setDatasetFilter(b.dataset_id);setReportTab('Samples');}}>View samples</Button></td></tr>;})}</tbody></Table>
+    {!aspectReport.bindings.length&&<p className="text-sm text-muted-foreground">Historical evaluator definitions unavailable. {remote.scorer_ids.join(', ')} — unclassified.</p>}
     </section>}
     {remote.feature_modes?.scoring_enabled === false && <p role="status" className="rounded-lg border border-amber-500/30 p-3 text-sm">Demo scores — illustrative only. These results do not measure evaluation quality.</p>}
     {reportTab==='Overview'&&remote.execution_mode!=='guardrail'&&remote.feature_modes?.effective_reflection_mode === 'mock' && <details aria-label="Reflection" className="rounded-lg border p-3 space-y-2"><summary className="cursor-pointer text-sm">Demo reflection</summary>
@@ -936,7 +1051,7 @@ function LiveReport({ run, onBack, comparedReport, compareControl }: {
       </div>
       <dl className="grid gap-x-6 gap-y-3 px-4 py-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
         <div className="min-w-0"><dt className="text-xs text-muted-foreground">Datasets</dt><dd className="mt-1 truncate font-medium" title={remote.datasets?.map(d=>`${d.name} · v${d.dataset_version}`).join(', ')??run.snapshot.dataset.name}>{remote.datasets?.length?`${remote.datasets.length} datasets`:`${run.snapshot.dataset.name} · v${run.snapshot.dataset.version}`}</dd></div>
-        <div className="min-w-0"><dt className="text-xs text-muted-foreground">Scorers</dt><dd className="mt-1 truncate font-medium" title={remote.scorer_ids.join(', ')}>{remote.scorer_ids.join(', ')}</dd></div>
+        <div className="min-w-0"><dt className="text-xs text-muted-foreground">Evaluators</dt><dd className="mt-1 truncate font-medium" title={remote.scorer_ids.join(', ')}>{remote.scorer_ids.join(', ')}</dd></div>
         <div className="min-w-0"><dt className="text-xs text-muted-foreground">Model</dt><dd className="mt-1 truncate font-medium" title={remote.model_id}>{remote.model_id==='none'?'No model':remote.model_id}</dd></div>
         <div className="min-w-0"><dt className="text-xs text-muted-foreground">Execution environment</dt><dd className="mt-1 truncate font-medium" title={run.snapshot.environment.name}>{run.snapshot.environment.name} · v{run.snapshot.environment.version}</dd></div>
       </dl>
@@ -947,7 +1062,7 @@ function LiveReport({ run, onBack, comparedReport, compareControl }: {
         <dl className="mt-3 grid gap-3 pb-1 sm:grid-cols-2"><div><dt className="text-muted-foreground">Experiment ID</dt><dd className="mt-1 break-all font-mono select-all">{remote.experiment_id}</dd></div><div><dt className="text-muted-foreground">{remote.runtime === 'docker'?'Docker container':'Kubernetes Job'}</dt><dd className="mt-1 break-all font-mono select-all">{remote.container_name??run.id}</dd></div></dl>
       </details>
     </section>}
-    {configurationOpen && <Modal title="Configuration" description="Datasets and scorers recorded for this run."
+    {configurationOpen && <Modal title="Configuration" description="Datasets and evaluators recorded for this run."
       onClose={()=>setConfigurationOpen(false)}
       footer={<div className="flex justify-end"><Button variant="outline" onClick={()=>setConfigurationOpen(false)}>Close configuration</Button></div>}>
       <section aria-label="Datasets" className="space-y-2 rounded-lg border p-3">
@@ -972,11 +1087,11 @@ function LiveReport({ run, onBack, comparedReport, compareControl }: {
           </tr>)}</tbody>
         </Table> : <p className="text-sm text-muted-foreground">No dataset statistics available yet.</p>}
       </section>
-      <section aria-label="Scorers" className="space-y-2 rounded-lg border p-3">
+      <section aria-label="Evaluators" className="space-y-2 rounded-lg border p-3">
         <div className="flex items-center gap-2">
-          <h2 className="text-sm font-semibold">Scorers</h2><Pill>{scorerGroups.size}</Pill>
+          <h2 className="text-sm font-semibold">Evaluators</h2><Pill>{scorerGroups.size}</Pill>
         </div>
-        <p className="text-xs text-muted-foreground">Recorded scorer versions and their dataset assignments.</p>
+        <p className="text-xs text-muted-foreground">Recorded evaluator versions and their dataset assignments.</p>
         {scorerGroups.size ? <ul className="divide-y rounded-md border">
           {[...scorerGroups].map(([key, scorer]) => <li key={key} className="space-y-2 p-3 text-sm">
             <div className="flex flex-wrap items-center gap-2">
@@ -995,11 +1110,11 @@ function LiveReport({ run, onBack, comparedReport, compareControl }: {
               </li>;
             })}</ul>
             {scorer.definition!=null&&<details className="text-xs">
-              <summary className="cursor-pointer font-medium">View scorer configuration</summary>
+              <summary className="cursor-pointer font-medium">View evaluator configuration</summary>
               <JsonPreview value={scorer.definition}/>
             </details>}
           </li>)}
-        </ul> : <p className="text-sm text-muted-foreground">No scorer configuration recorded.</p>}
+        </ul> : <p className="text-sm text-muted-foreground">No evaluator configuration recorded.</p>}
       </section>
     </Modal>}
     {reportTab==='Samples'&&<section className="space-y-3" aria-label="Sample results">
@@ -1020,7 +1135,7 @@ function LiveReport({ run, onBack, comparedReport, compareControl }: {
         </Select>
         <span className="text-xs text-muted-foreground">{visibleSamples.length} / {samples.length} samples</span>
       </div>}
-      <p className="text-sm text-muted-foreground">Duration includes target execution and scoring. Select a sample to inspect full input, response and scorer feedback.</p>
+      <p className="text-sm text-muted-foreground">Duration includes target execution and scoring. Select a sample to inspect full input, response and evaluator feedback.</p>
 
       {samplesError&&<div role="alert" className="text-sm text-destructive">{samplesError} <Button variant="outline" onClick={()=>setRetry(v=>v+1)}>Retry</Button></div>}
       {pageCount > 1 && <div className="flex items-center gap-2 text-xs">
@@ -1059,7 +1174,7 @@ function LiveReport({ run, onBack, comparedReport, compareControl }: {
           {([['Input', sample.input], ['Response', sample.output], ['Reference', sample.reference]] as const).map(([label, value]) => <section key={label}><h3 className="mb-2 font-medium">{label}</h3><JsonPreview value={value} /></section>)}
           {sample.guardrail_result&&<section>
             <h3 className="mb-2 font-medium">Guardrail request details</h3>
-            <p className="mb-2 text-sm text-muted-foreground">HTTP {sample.guardrail_result.http_status ?? '—'} · Guardrail {latencyText(sample.guardrail_result.guardrail_latency_ms)} · Scorer {latencyText(sample.guardrail_result.scorer_latency_ms)} · Mock cost ${sample.guardrail_result.cost.amount.toFixed(4)}</p>
+            <p className="mb-2 text-sm text-muted-foreground">HTTP {sample.guardrail_result.http_status ?? '—'} · Guardrail {latencyText(sample.guardrail_result.guardrail_latency_ms)} · Evaluator {latencyText(sample.guardrail_result.scorer_latency_ms)} · Mock cost ${sample.guardrail_result.cost.amount.toFixed(4)}</p>
             <JsonPreview value={sample.guardrail_result}/>
           </section>}
           <section><h3 className="mb-2 font-medium">Scores</h3>{sample.scores.map(score => <div key={score.scorerId} className="mb-3 rounded-lg border p-4"><p>{score.scorerId}: {score.value.toFixed(2)} · {score.passed ? "PASS" : "FAIL"}</p><p className="mt-2 text-sm text-muted-foreground">{score.reason}</p></div>)}</section>
@@ -1067,7 +1182,7 @@ function LiveReport({ run, onBack, comparedReport, compareControl }: {
         </div>}
       </SheetContent>
     </Sheet>
-    <Button disabled={loading || !!error || exporting} variant="outline" onClick={async () => {
+    {(!embeddedTab || embeddedTab==='Samples') && <Button disabled={loading || !!error || exporting} variant="outline" onClick={async () => {
       setExporting(true);
       try {
         const results = await executionPages<SampleResult>(projectId, samplesPath);
@@ -1077,6 +1192,17 @@ function LiveReport({ run, onBack, comparedReport, compareControl }: {
       } finally {
         setExporting(false);
       }
-    }}><Download />{exporting ? 'Exporting…' : 'Export run'}</Button>
+    }}><Download />{exporting ? 'Exporting…' : 'Export run'}</Button>}
+  </>;
+  if (embeddedTab) return <>
+    {embeddedTab==='Samples' && <div className="flex justify-end">
+      <Button variant="outline" size="sm" onClick={()=>setConfigurationOpen(true)}>Configuration</Button>
+    </div>}
+    {content}
+  </>;
+  return <Frame title={run.name} description={isGuardrail && reportTab==='Overview' ? '' : runLabel(run)}>
+    <div className="flex items-center justify-between"><Button variant="ghost" onClick={onBack}><ArrowLeft/>{remote.concurrency_group ? "Back to run group" : "All reports"}</Button><div className="flex items-center gap-2">{compareControl}<Button variant="outline" onClick={()=>setConfigurationOpen(true)}>Configuration</Button><Pill>{run.status}</Pill></div></div>
+    <Tabs items={[...reportTabs]} active={reportTab} onChange={setReportTab}/>
+    {content}
   </Frame>;
 }

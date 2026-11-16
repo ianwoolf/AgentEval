@@ -13,7 +13,7 @@ it('switches dataset score views and latency and compares saved report totals',a
  api.mockImplementation(async(_p,path)=>path.startsWith('guardrail-reports')?{items:[{id:'current',name:'Current'},{id:'other',name:'Previous report',report_id:'eval-other',created_at:'2026-11-04T00:00:00Z',status:'COMPLETED',guardrail_id:'guard-2'}]}:{overall:{...scores,precision:.4,recall:.4,accuracy:.4,f1:.4},guardrail:{type:'GUARDRAIL',provider:'f5',id:'guard-2',name:'Previous Guardrail'}});
  render(<GuardrailScoreDashboard report={report} evaluationId="current"/>);const user=userEvent.setup();
  expect(screen.getByText(/Snapshot Guardrail/)).toBeTruthy();
- expect(within(screen.getByRole('region',{name:'Evaluation results'})).getAllByText('60.0%')).toHaveLength(4);
+ expect(within(screen.getByRole('region',{name:'Summary'})).getAllByText('60.0%')).toHaveLength(4);
  const chart=screen.getByRole('img',{name:'Dataset score comparison'});
  expect(chart.querySelectorAll('[data-score-group]')).toHaveLength(4);
  expect(chart.querySelector('[data-score-group=precision] > text')?.getAttribute('y')).toBe('16');
@@ -55,10 +55,12 @@ it('identifies both endpoints and pairs matching dataset versions with distinct 
  await userEvent.click(screen.getByRole('button',{name:'Compare',exact:true}));await userEvent.click(await screen.findByRole('option',{name:/eval-other/}));
  await waitFor(()=>expect(screen.getByRole('img',{name:'Dataset score comparison'}).querySelectorAll('rect[data-report=Selected]')).toHaveLength(8));
  expect(screen.getAllByRole('img',{name:'Dataset score comparison'})).toHaveLength(1);
- const endpoints=within(screen.getByRole('region',{name:'Guardrail endpoints'}));
- expect(endpoints.getByRole('region',{name:'A · Current report'}).textContent).toContain('f5 / Snapshot Guardrail');
- expect(endpoints.getByRole('region',{name:'B · Compared report'}).textContent).toContain('nemo guardrail / Snapshot Guardrail');
- expect(endpoints.getAllByText('guard-1')).toHaveLength(2);
+ const summary=within(screen.getByRole('region',{name:'Summary'}));
+ const current=within(summary.getByRole('row',{name:/A · Current report/}));
+ const compared=within(summary.getByRole('row',{name:/B · Compared report/}));
+ expect(current.getByRole('cell',{name:/Snapshot Guardrail f5/})).toBeTruthy();
+ expect(compared.getByRole('cell',{name:/Snapshot Guardrail nemo guardrail/})).toBeTruthy();
+ expect(summary.queryByText('guard-1')).toBeNull();
  const chart=screen.getByRole('img',{name:'Dataset score comparison'});
  expect(chart.querySelector('rect[data-report=Current]')?.getAttribute('fill')).toBe('#1d4ed8');
  const pattern=chart.querySelector('pattern');
@@ -66,7 +68,7 @@ it('identifies both endpoints and pairs matching dataset versions with distinct 
  expect(chart.querySelector('rect[data-report=Selected]')?.getAttribute('fill')).toBe(`url(#${pattern?.id})`);
  expect(chart.querySelectorAll('[data-dataset-label]')).toHaveLength(8);
  expect(screen.queryByText('Overall score comparison')).toBeNull();
- const totals=within(screen.getByRole('region',{name:'Evaluation results'}));expect(totals.getByText('+20.0 pp').className).toContain('text-emerald-600');
+ const totals=within(screen.getByRole('region',{name:'Summary'}));expect(totals.getByText('+20.0 pp').className).toContain('text-emerald-600');
  const cells=within(screen.getByRole('row',{name:/Dataset A/})).getAllByRole('cell');
  const p50=within(cells.at(-2)!);
  expect(p50.getByText('10.0 ms')).toBeTruthy();

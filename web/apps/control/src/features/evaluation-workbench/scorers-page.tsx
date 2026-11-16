@@ -41,12 +41,12 @@ export function ScorersPage() {
   const { state, saveScorer } = useWorkbench();
   const [pageError,setPageError]=useState("");
   const [editing, setEditing] = useState<Scorer | null>(null);
-  const [filter, setFilter] = useState("All scorers");
+  const [filter, setFilter] = useState("All evaluators");
   const [aspect,setAspect]=useState("ALL");
   const [query, setQuery] = useState("");
   const scorers = state.scorers.filter(
     (s) =>
-      (filter === "All scorers" ||
+      (filter === "All evaluators" ||
         (filter === "Built-in"
           ? s.source === "BUILT_IN"
           : s.source === "CUSTOM")) &&
@@ -55,7 +55,7 @@ export function ScorersPage() {
   );
   return (
     <Frame
-      title="Scorers"
+      title="Evaluators"
       description="Choose an aspect, configure a scoring method, then test and publish."
       action={
         <Button
@@ -77,21 +77,21 @@ export function ScorersPage() {
           }
         >
           <Plus />
-          New scorer
+          New evaluator
         </Button>
       }
     >
       <ErrorText message={pageError}/>
       <div className="flex flex-wrap items-center justify-between gap-4">
         <Tabs
-          items={["All scorers", "Built-in", "Custom"]}
+          items={["All evaluators", "Built-in", "Custom"]}
           active={filter}
           onChange={setFilter}
         />
         <Input
-          aria-label="Search scorers"
+          aria-label="Search evaluators"
           className="max-w-xs"
-          placeholder="Search scorers…"
+          placeholder="Search evaluators…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
@@ -100,7 +100,7 @@ export function ScorersPage() {
       <Table>
         <thead>
           <tr>
-            <th>Scorer</th>
+            <th>Evaluator</th>
             <th>Aspect</th>
             <th>Type</th>
             <th>Published</th>
@@ -171,7 +171,7 @@ export function ScorersPage() {
           {!scorers.length && (
             <tr>
               <td colSpan={8} className="text-center text-muted-foreground">
-                No scorers match this filter.
+                No evaluators match this filter.
               </td>
             </tr>
           )}
@@ -190,7 +190,7 @@ export function ScorersPage() {
 function DatasetUsage({ datasets, scorerId }: { datasets: Dataset[]; scorerId: string }) {
   const {state}=useWorkbench();
   const usage=state.targets.flatMap(t=>(t.evaluation_config?.guardrail_bindings??[]).filter(b=>b.scorer_id===scorerId).map(b=>({target:t,binding:b})));
-  return usage.length ? <ul className="space-y-1 text-xs">{usage.map(({target,binding})=><li key={`${target.id}:${binding.dataset_id}`}><span className="font-medium">{target.name}</span> · {datasets.find(d=>d.id===binding.dataset_id)?.draft.name??binding.dataset_id} v{binding.dataset_version} · scorer v{binding.scorer_version}</li>)}</ul> : <p className="text-xs text-muted-foreground">Not used by a configured evaluation</p>;
+  return usage.length ? <ul className="space-y-1 text-xs">{usage.map(({target,binding})=><li key={`${target.id}:${binding.dataset_id}`}><span className="font-medium">{target.name}</span> · {datasets.find(d=>d.id===binding.dataset_id)?.draft.name??binding.dataset_id} v{binding.dataset_version} · evaluator v{binding.scorer_version}</li>)}</ul> : <p className="text-xs text-muted-foreground">Not used by a configured evaluation</p>;
 }
 
 function ScorerEditor({
@@ -257,12 +257,12 @@ function ScorerEditor({
           ? d.name
           : initial.versions.length
             ? `Manage ${initial.draft.name}`
-            : "New custom scorer"
+            : "New custom evaluator"
       }
       description={
         readonly
-          ? "Example specification. Use this template to create and save your own scorer."
-          : "Save drafts or publish a new version. Existing evaluations retain their original scorer version."
+          ? "Example specification. Use this template to create and save your own evaluator."
+          : "Save drafts or publish a new version. Existing evaluations retain their original evaluator version."
       }
       onClose={onClose}
     >
@@ -280,7 +280,7 @@ function ScorerEditor({
               onChange={(e) => patch({ name: e.target.value })}
             />
           </Field>
-          <Field label="Scorer type">
+          <Field label="Evaluator type">
             <Input readOnly className="bg-muted/40" value={scorerTypeLabels[d.kind]} />
           </Field>
           <div className="sm:col-span-2">
@@ -421,7 +421,7 @@ function ScorerEditor({
       {tab === "Usage" && (
         <div className="space-y-4">
           <p className="text-sm text-muted-foreground">
-            Read-only references from saved evaluation configurations. Pair datasets and scorers in Evaluation → Configure.
+            Read-only references from saved evaluation configurations. Pair datasets and evaluators in Evaluation → Configure.
           </p>
           <DatasetUsage datasets={state.datasets} scorerId={scorer.id} />
         </div>

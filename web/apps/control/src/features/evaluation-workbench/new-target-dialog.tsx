@@ -14,7 +14,7 @@ export function NewTargetDialog({ initial, onClose, onCreated }: { initial?: Tar
   const [definition, setDefinition] = useState(initial?.definition ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  return <Modal title={initial ? "Edit evaluation" : "New evaluation"} description="Create a Guardrail target, then configure its dataset, execution environment and scorers."
+  return <Modal title={initial ? "Edit evaluation" : "New evaluation"} description="Create a Guardrail target, then configure its dataset, execution environment and evaluators."
     onClose={() => { if (!submitting.current) onClose(); }}
     footer={<>
       <ErrorText message={error} />

@@ -67,7 +67,7 @@ export function getHeaderBreadcrumbItems(pathname: string): HeaderBreadcrumbItem
       targets: "Agent",
       datasets: "Datasets",
       environments: "Environments",
-      scorers: "Scorers",
+      scorers: "Evaluators",
       reports: "Reports",
       runs: "Evaluation",
       overview: "Dashboard",

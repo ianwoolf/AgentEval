@@ -42,7 +42,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     }).catch(e => { if (active) setDatasetError("Environment/target loading failed: " + (e as Error).message); });
     void executionPages<Scorer>(projectId, "scorers").then(scorers => {
       if(active) setState(s=>({...s, scorers:[...s.scorers.filter(t=>!scorers.some(v=>v.id===t.id)), ...scorers]}));
-    }).catch(e=>{if(active)setDatasetError("Scorer loading failed: "+(e as Error).message);});
+    }).catch(e=>{if(active)setDatasetError("Evaluator loading failed: "+(e as Error).message);});
     async function refresh() {
       try {
         const response = await executionApi<{items: RemoteRun[]}>(projectId, "runs");

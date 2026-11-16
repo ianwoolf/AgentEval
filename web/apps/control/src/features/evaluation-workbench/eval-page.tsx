@@ -74,7 +74,7 @@ export function EvalPage() {
               <td><Pill>Guardrail</Pill></td>
               <td>Select in Trigger</td>
               <td>v{target.version}</td>
-              <td className="max-w-md text-xs text-muted-foreground">{target.evaluation_config ? `${target.evaluation_config.datasets?.length ?? 1} datasets · ${target.evaluation_config.environment_id} v${target.evaluation_config.environment_version}` : "Configure datasets, scorers and environment"}</td>
+              <td className="max-w-md text-xs text-muted-foreground">{target.evaluation_config ? `${target.evaluation_config.datasets?.length ?? 1} datasets · ${target.evaluation_config.environment_id} v${target.evaluation_config.environment_version}` : "Configure datasets, evaluators and environment"}</td>
               <td><div className="flex gap-2">
                 <Button variant="outline" onClick={() => {
                   setHistoryTargetId(target.id);

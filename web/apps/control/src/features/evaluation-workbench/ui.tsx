@@ -46,7 +46,7 @@ export function Frame({
       {!evaluationRuntime().standalone&&<div className="flex items-center gap-2 rounded-lg border border-amber-500/20 bg-amber-500/5 px-4 py-2 text-xs text-muted-foreground">
         <FlaskConical className="size-4 shrink-0 text-amber-600" />
         <span>
-          {evaluationRuntime().standalone ? <>Datasets, scorer specifications, environments and evaluation results are saved to the backend.</> : <><strong className="text-foreground">Configuration preview</strong> · Datasets, scorer specifications, environments and live results are saved to the backend. Demo reports remain simulated.</>}
+          {evaluationRuntime().standalone ? <>Datasets, evaluator specifications, environments and evaluation results are saved to the backend.</> : <><strong className="text-foreground">Configuration preview</strong> · Datasets, evaluator specifications, environments and live results are saved to the backend. Demo reports remain simulated.</>}
         </span>
       </div>}
       {children}

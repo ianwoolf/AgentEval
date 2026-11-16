@@ -183,7 +183,7 @@ function LegacyTriggerTargetDialog({targetId,onClose,onStarted}:{targetId:string
    {sampleCount>10000&&<ErrorText message="A run supports up to 10,000 samples across all datasets."/>}
    <div className="overflow-x-auto rounded-md border">
     <table className="w-full border-collapse text-left text-xs [&_th]:px-3 [&_th]:py-2 [&_th]:font-medium [&_td]:px-3 [&_td]:py-1.5">
-     <thead className="bg-muted/40 text-muted-foreground"><tr><th>Dataset</th><th>Scorer</th><th>Rows</th><th>Source</th></tr></thead>
+     <thead className="bg-muted/40 text-muted-foreground"><tr><th>Dataset</th><th>Evaluator</th><th>Rows</th><th>Source</th></tr></thead>
      <tbody>{datasets.map(({selection,dataset,version,upload,usingUpload})=>{
       const id=selection.dataset_id;
       const name=version?.name??dataset?.draft.name??id;

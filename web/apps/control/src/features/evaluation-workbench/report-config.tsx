@@ -192,7 +192,7 @@ export function ReportConfig({ snapshot }: { snapshot: EvaluationSnapshot }) {
           )}
           <details className="rounded-lg border p-3">
             <summary className="cursor-pointer text-sm font-medium">
-              Full evaluation snapshot (including scorers)
+              Full evaluation snapshot (including evaluators)
             </summary>
             <div className="mt-3">
               <JsonPreview value={snapshot} />

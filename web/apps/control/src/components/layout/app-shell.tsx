@@ -173,7 +173,7 @@ export const projectNavGroups: Array<{
       { icon: CheckCircle2, label: "Evaluation", to: "/$projectId/evaluation/catalog" },
       { icon: Database, label: "Datasets", to: "/$projectId/evaluation/datasets", roles: GUARDRAIL_ADMIN_ROLES },
       { icon: Boxes, label: "Environments", to: "/$projectId/evaluation/environments", roles: GUARDRAIL_ADMIN_ROLES },
-      { icon: Gauge, label: "Scorers", to: "/$projectId/evaluation/scorers", roles: GUARDRAIL_ADMIN_ROLES },
+      { icon: Gauge, label: "Evaluators", to: "/$projectId/evaluation/scorers", roles: GUARDRAIL_ADMIN_ROLES },
       { icon: FileText, label: "Reports", to: "/$projectId/evaluation/reports" },
     ],
   },

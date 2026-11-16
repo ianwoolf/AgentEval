@@ -89,7 +89,7 @@ describe("interactive workbench", () => {
     }
     render(<WorkbenchProvider><Pages /></WorkbenchProvider>);
     await user.click(await screen.findByRole("button", { name: "Guardrail conversation safety" }));
-    await user.click(screen.getByRole("tab", { name: "Scorers" }));
+    await user.click(screen.getByRole("tab", { name: "Evaluators" }));
     await user.click(screen.getByRole("checkbox", { name: /Risk classification/ }));
     await user.click(screen.getByRole("button", { name: "Publish version" }));
     expect(readState().datasets[0].versions[1].scorerIds).toEqual(["sc-safety"]);
@@ -184,7 +184,7 @@ describe("interactive workbench", () => {
     );
     await user.clear(screen.getByLabelText("Pass threshold (0–1)"));
     await user.type(screen.getByLabelText("Pass threshold (0–1)"), "0.9");
-    expect(screen.getByLabelText("Scorer type")).toHaveProperty("readOnly",true);
+    expect(screen.getByLabelText("Evaluator type")).toHaveProperty("readOnly",true);
     await user.click(screen.getByRole("tab",{name:"Execution"}));
     await user.type(screen.getByLabelText("Commit SHA (40 characters)"),"a".repeat(40));
     await user.click(screen.getByRole("button", { name: "Publish v2" }));
@@ -261,16 +261,16 @@ describe("interactive workbench", () => {
     ).not.toBeNull();
     expect(screen.getByText("LLM proxy")).not.toBeNull();
     expect(
-      screen.getByRole("heading", { name: "Scorer feedback" }),
+      screen.getByRole("heading", { name: "Evaluator feedback" }),
     ).not.toBeNull();
   });
 });
 
 it("creates a Python script scorer with a fixed type",async()=>{
  const user=userEvent.setup();render(<WorkbenchProvider><ScorersPage/><StateProbe/></WorkbenchProvider>);
- await user.click(screen.getByRole('button',{name:'New scorer'}));
+ await user.click(screen.getByRole('button',{name:'New evaluator'}));
  await user.type(screen.getByLabelText('Name *'),'Risk exact match');
- const type=screen.getByLabelText('Scorer type');
+ const type=screen.getByLabelText('Evaluator type');
  expect(type).toHaveProperty('value','Python script (Git)');
  expect(type).toHaveProperty('readOnly',true);
  await user.type(screen.getByLabelText('Git repository *'),'https://github.com/example/scorers.git');
@@ -285,7 +285,7 @@ it("creates a Python script scorer with a fixed type",async()=>{
 
 it("saves an unconfigured Python script draft",async()=>{
  const user=userEvent.setup();render(<WorkbenchProvider><ScorersPage/><StateProbe/></WorkbenchProvider>);
- await user.click(screen.getByRole('button',{name:'New scorer'}));
+ await user.click(screen.getByRole('button',{name:'New evaluator'}));
  await user.type(screen.getByLabelText('Name *'),'Unconfigured Python scorer');
  await user.click(screen.getByRole('button',{name:'Save draft'}));
  await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
@@ -390,7 +390,7 @@ it('customizes a scorer template and saves its criteria to the server',async()=>
  render(<WorkbenchProvider><ScorersPage/></WorkbenchProvider>);
  await user.click(await screen.findByRole('button',{name:'Factual grounding'}));
  await user.click(screen.getByRole('button',{name:'Use this template'}));
- expect(screen.getByLabelText('Scorer type')).toHaveProperty('value','Python script (Git)');
+ expect(screen.getByLabelText('Evaluator type')).toHaveProperty('value','Python script (Git)');
  await user.type(screen.getByLabelText('Git repository *'),'https://github.com/example/scorers.git');
  await user.type(screen.getByLabelText('Script path *'),'grounding.py');
  await user.click(screen.getByRole('tab',{name:'Execution'}));
