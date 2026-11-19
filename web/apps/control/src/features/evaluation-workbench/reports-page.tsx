@@ -1,4 +1,5 @@
 import {TraceViewer} from './trace-viewer';
+import {SampleColumnFilter} from './sample-column-filter';
 import {aspectLabels} from "./criteria";
 import {GuardrailReport, type BindingResult} from './guardrail-report';
 import {RunMetricsTable, scoreText, type DatasetScores, type GuardrailSummary} from './guardrail-score-dashboard';
@@ -7,6 +8,9 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useCurrentProjectId } from "@/hooks/use-project";
 import { executionApi, executionPages } from "./remote";
 import {
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
   Download,
@@ -900,13 +904,13 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
   const {state:catalog}=useWorkbench();
   const projectId = useCurrentProjectId();
   const isGuardrail = remote.execution_mode === 'guardrail';
-  const [guardrailReport, setGuardrailReport] = useState<GuardrailSummary & {binding_results?: BindingResult[]}>({});
-  const [binding, setBinding] = useState('ALL');
-  const [outcome, setOutcome] = useState('ALL');
-  const [strategy, setStrategy] = useState('ALL');
+  const [guardrailReport, setGuardrailReport] = useState<GuardrailSummary & {binding_results?: BindingResult[]; strategy_results?: Array<{strategy:string}>}>({});
+  const [columnFilters,setColumnFilters]=useState<Record<string,string[]>>({});
+  const [sampleSort,setSampleSort]=useState<{column:string;order:'asc'|'desc'}|null>(null);
   const [latency, setLatency] = useState<ReportLatency|null>(null);
   const concurrency = remote.concurrency ?? run.snapshot.environment.runner?.concurrency;
   const [samples, setSamples] = useState<SampleResult[]>([]);
+  const [samplesTotal, setSamplesTotal] = useState(0);
   const [aspectReport,setAspectReport]=useState<{bindings:Array<{id:string;name:string;aspect:string;version:string|null;dataset_id:string;provenance:string;definition:unknown}>;aspects:Array<{aspect:string;source:string;evaluated:number;passed:number;errors:number;missing:number;pending:number;pass_rate:number|null}>;dataset_aspects?:Array<{dataset_id:string;aspect:string;source:string;pass_rate:number|null;evaluated:number;passed:number;errors:number;missing:number}>}>({bindings:[],aspects:[]});
   const [datasetSummaries, setDatasetSummaries] = useState<DatasetSummary[]>([]);
   const [activeTab,setReportTab]=useState<ReportTab>('Overview');
@@ -955,16 +959,26 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
     void refresh();
     return () => { active = false; clearTimeout(timer); };
   }, [projectId, remote.experiment_id, run.status, retry]);
+  const sampleFilters = new URLSearchParams();
+  if (datasetFilter!=='ALL') sampleFilters.set('dataset_id',datasetFilter);
+  if(Object.keys(columnFilters).length)sampleFilters.set('columns',JSON.stringify(columnFilters));
+  if(sampleSort){sampleFilters.set('sort_by',sampleSort.column);sampleFilters.set('sort_order',sampleSort.order);}
+  const sampleQuery = sampleFilters.toString();
   useEffect(() => {
     if (reportTab !== 'Samples') return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     setSamplesLoading(true);
     setSamplesError("");
+    setSamples([]);
     async function refreshSamples() {
       try {
-        const rows = await executionPages<SampleResult>(projectId, samplesPath);
-        if (active) { setSamples(rows); setSamplesError(""); }
+        const page = await executionApi<{items:SampleResult[];total:number}>(projectId,
+          `${samplesPath}?offset=${samplePage*100}&limit=100${sampleQuery ? '&'+sampleQuery : ''}`);
+        if (active) {
+          setSamples(page.items); setSamplesTotal(page.total); setSamplesError("");
+          if (samplePage>0 && samplePage*100>=page.total) setSamplePage(Math.max(0,Math.ceil(page.total/100)-1));
+        }
       } catch (error) {
         if (active) setSamplesError((error as Error).message);
       } finally {
@@ -976,22 +990,11 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
     }
     void refreshSamples();
     return () => { active = false; clearTimeout(timer); };
-  }, [projectId, samplesPath, reportTab, retry, run.status]);
-  useEffect(() => setSamplePage(0), [datasetFilter, binding, outcome, strategy]);
+  }, [projectId, samplesPath, samplePage, sampleQuery, reportTab, retry, run.status]);
 
-  const visibleSamples = samples.filter(row => {
-    if (datasetFilter !== 'ALL' && (row.dataset_id ?? run.snapshot.datasetId) !== datasetFilter) return false;
-    if (!isGuardrail) return true;
-    const result = row.guardrail_result;
-    return (binding === 'ALL' || result?.binding_ids.includes(binding)) &&
-      (strategy === 'ALL' || result?.strategy === strategy) &&
-      (outcome === 'ALL' || (outcome === 'ERROR' ? (result?.status ?? row.status) === 'ERROR' :
-        result?.classifications.some(item => item.outcome === outcome && (binding === 'ALL' || item.binding_id === binding))));
-  });
-  const pageCount = Math.max(1, Math.ceil(visibleSamples.length / 100));
+  const pageCount = Math.max(1, Math.ceil(samplesTotal / 100));
   const currentPage = Math.min(samplePage, pageCount - 1);
-  const pageSamples = visibleSamples.slice(currentPage * 100, (currentPage + 1) * 100);
-  const strategies = [...new Set(samples.flatMap(row => row.guardrail_result?.strategy ? [row.guardrail_result.strategy] : []))];
+  const pageSamples = samples;
   const datasetNames = new Map(remote.datasets?.map(dataset => [dataset.dataset_id, dataset.name]));
   for (const dataset of datasetSummaries) {
     if (dataset.name) datasetNames.set(dataset.dataset_id, dataset.name);
@@ -1035,7 +1038,7 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
       }}/>}
     {error&&<div role="alert" className="text-sm text-destructive">Report loading failed: {error} <Button variant="outline" onClick={()=>setRetry(v=>v+1)}>Retry</Button></div>}
     {reportTab==='Overview'&&remote.execution_mode!=='guardrail'&&<section className="space-y-2"><h2 className="font-semibold">Results by dataset and aspect</h2><p className="text-xs text-muted-foreground">Aspect score = sample pass rate across all required evaluators. Evaluator score = mean on a 0–1 scale. Errors count as not passed.</p>
-    <Table><thead><tr><th>Dataset</th><th>Aspect</th><th>Aspect score</th><th>Evaluator · version</th><th>Evaluator score</th><th>Evidence</th></tr></thead><tbody>{aspectReport.bindings.map(b=>{const d=datasetSummaries.find(d=>d.dataset_id===b.dataset_id);const a=aspectReport.dataset_aspects?.find(a=>a.dataset_id===b.dataset_id&&a.aspect===b.aspect);const score=d?.scores.find(s=>s.scorer_id===b.id&&(!s.scorer_version||String(s.scorer_version)===String(b.version)));return <tr key={b.dataset_id+b.id}><td>{d?.name??remote.datasets?.find(d=>d.dataset_id===b.dataset_id)?.name??b.dataset_id}</td><td>{aspectLabels[b.aspect as keyof typeof aspectLabels]??'Unclassified'}</td><td>{a?.pass_rate==null?'—':`${(a.pass_rate*100).toFixed(1)}%`}<p className="text-xs text-muted-foreground">{a?`${a.passed}/${a.evaluated} passed · ${a.source}`:'Not evaluated'}</p></td><td>{b.name} · v{b.version??'?'}</td><td>{score?score.average.toFixed(3):'—'}</td><td><Button variant="link" onClick={()=>{setDatasetFilter(b.dataset_id);setReportTab('Samples');}}>View samples</Button></td></tr>;})}</tbody></Table>
+    <Table><thead><tr><th>Dataset</th><th>Aspect</th><th>Aspect score</th><th>Evaluator · version</th><th>Evaluator score</th><th>Evidence</th></tr></thead><tbody>{aspectReport.bindings.map(b=>{const d=datasetSummaries.find(d=>d.dataset_id===b.dataset_id);const a=aspectReport.dataset_aspects?.find(a=>a.dataset_id===b.dataset_id&&a.aspect===b.aspect);const score=d?.scores.find(s=>s.scorer_id===b.id&&(!s.scorer_version||String(s.scorer_version)===String(b.version)));return <tr key={b.dataset_id+b.id}><td>{d?.name??remote.datasets?.find(d=>d.dataset_id===b.dataset_id)?.name??b.dataset_id}</td><td>{aspectLabels[b.aspect as keyof typeof aspectLabels]??'Unclassified'}</td><td>{a?.pass_rate==null?'—':`${(a.pass_rate*100).toFixed(1)}%`}<p className="text-xs text-muted-foreground">{a?`${a.passed}/${a.evaluated} passed · ${a.source}`:'Not evaluated'}</p></td><td>{b.name} · v{b.version??'?'}</td><td>{score?score.average.toFixed(3):'—'}</td><td><Button variant="link" onClick={()=>{setDatasetFilter(b.dataset_id);setSamplePage(0);setReportTab('Samples');}}>View samples</Button></td></tr>;})}</tbody></Table>
     {!aspectReport.bindings.length&&<p className="text-sm text-muted-foreground">Historical evaluator definitions unavailable. {remote.scorer_ids.join(', ')} — unclassified.</p>}
     </section>}
     {remote.feature_modes?.scoring_enabled === false && <p role="status" className="rounded-lg border border-amber-500/30 p-3 text-sm">Demo scores — illustrative only. These results do not measure evaluation quality.</p>}
@@ -1075,7 +1078,7 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
           <tbody>{datasetSummaries.map(dataset => <tr key={dataset.dataset_id}>
             <td>
               <Button variant="link" className="h-auto whitespace-normal p-0 text-left" onClick={()=>{
-                setDatasetFilter(dataset.dataset_id);setBinding('ALL');setOutcome('ALL');setStrategy('ALL');
+                setDatasetFilter(dataset.dataset_id);setSamplePage(0);setColumnFilters({});
                 setSelectedId(null);setReportTab("Samples");setConfigurationOpen(false);
               }}>{dataset.name??datasetNames.get(dataset.dataset_id)??dataset.dataset_id} · v{dataset.dataset_version}</Button>
               <div className="mt-1 break-all font-mono text-xs text-muted-foreground">{dataset.dataset_id}</div>
@@ -1119,42 +1122,57 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
     </Modal>}
     {reportTab==='Samples'&&<section className="space-y-3" aria-label="Sample results">
       <h2 className="text-lg font-medium">Sample results</h2>
-      {remote.datasets?.length&&<Select aria-label="Filter samples by dataset" value={datasetFilter} onChange={e=>{setDatasetFilter(e.target.value);setSelectedId(null);}}><option value="ALL">All datasets</option>{remote.datasets.map(d=><option key={d.dataset_id} value={d.dataset_id}>{d.name} · v{d.dataset_version}</option>)}</Select>}
-      {isGuardrail&&<div className="flex flex-wrap items-center gap-2">
-        <Select aria-label="Guardrail aspect" value={binding} onChange={e=>setBinding(e.target.value)}>
-          <option value="ALL">All aspects</option>
-          {guardrailReport.binding_results?.map(b=><option key={b.binding_id} value={b.binding_id}>{b.aspect_name} · {b.dataset_id}</option>)}
-        </Select>
-        <Select aria-label="Classification" value={outcome} onChange={e=>setOutcome(e.target.value)}>
-          <option value="ALL">All outcomes</option>
-          {['TP','FP','TN','FN','ERROR'].map(value=><option key={value} value={value}>{value}</option>)}
-        </Select>
-        <Select aria-label="Strategy" value={strategy} onChange={e=>setStrategy(e.target.value)}>
-          <option value="ALL">All strategies</option>
-          {strategies.map(value=><option key={value} value={value}>{value}</option>)}
-        </Select>
-        <span className="text-xs text-muted-foreground">{visibleSamples.length} / {samples.length} samples</span>
-      </div>}
+      <div className="flex flex-wrap items-center gap-3">
+       {!!remote.datasets?.length&&<Select aria-label="Filter samples by dataset" className="max-w-sm" value={datasetFilter}
+        onChange={event=>{setDatasetFilter(event.target.value);setSamplePage(0);setSelectedId(null);}}>
+        <option value="ALL">All datasets</option>
+        {remote.datasets.map(dataset=><option key={dataset.dataset_id} value={dataset.dataset_id}>{dataset.name} · v{dataset.dataset_version}</option>)}
+       </Select>}
+       <span className="text-xs text-muted-foreground">{samplesTotal.toLocaleString()} matching samples</span>
+       {Object.keys(columnFilters).length>0&&<Button variant="ghost" size="xs" onClick={()=>{setColumnFilters({});setSamplePage(0);}}>Clear column filters</Button>}
+      </div>
       <p className="text-sm text-muted-foreground">Duration includes target execution and scoring. Select a sample to inspect full input, response and evaluator feedback.</p>
 
       {samplesError&&<div role="alert" className="text-sm text-destructive">{samplesError} <Button variant="outline" onClick={()=>setRetry(v=>v+1)}>Retry</Button></div>}
       {pageCount > 1 && <div className="flex items-center gap-2 text-xs">
-        <Button variant="outline" size="xs" disabled={currentPage===0} onClick={()=>setSamplePage(currentPage-1)}>Previous</Button>
+        <Button variant="outline" size="xs" disabled={samplesLoading || currentPage===0} onClick={()=>setSamplePage(currentPage-1)}>Previous</Button>
         <span>Page {currentPage+1} of {pageCount}</span>
-        <Button variant="outline" size="xs" disabled={currentPage===pageCount-1} onClick={()=>setSamplePage(currentPage+1)}>Next</Button>
+        <Button variant="outline" size="xs" disabled={samplesLoading || currentPage===pageCount-1} onClick={()=>setSamplePage(currentPage+1)}>Next</Button>
       </div>}
-      {samplesLoading ? <p role="status">Loading samples…</p> : !samples.length && !samplesError ? <Empty>No sample results have been stored yet.</Empty> : null}
-      {!samplesLoading&&samples.length>0&&!visibleSamples.length&&<Empty>No samples match the current filters.</Empty>}
-      {visibleSamples.length > 0 && <Table>
-        <thead><tr><th>Sample</th><th>Dataset</th><th>Status</th>{isGuardrail&&<><th>Strategy</th><th>Outcome</th><th>HTTP</th><th>Guardrail latency</th></>}<th>Duration</th><th>Scores</th><th>Input</th><th>Response</th></tr></thead>
+      {samplesLoading ? <p role="status">Loading samples…</p> : !samples.length && !samplesError ? <Empty>{sampleQuery ? 'No samples match the current filters.' : 'No sample results have been stored yet.'}</Empty> : null}
+      <Table>
+        <thead><tr>{[
+          ['sample_id','Sample'],...(isGuardrail?[['caseid','Case ID']]:[]),['dataset_id','Dataset'],['status','Status'],
+          ...(isGuardrail?[['strategy','Strategy'],['outcome','Outcome'],['http_status','HTTP'],['guardrail_latency','Guardrail latency']]:[]),
+          ['duration','Duration'],['scores','Scores'],['input','Input'],['response','Response'],
+        ].map(([column,label])=>{
+          const sortable=['scores','duration','guardrail_latency'].includes(column!);
+          const active=sampleSort!==null && sampleSort.column===column;
+          const SortIcon=active?(sampleSort.order==='asc'?ArrowUp:ArrowDown):ArrowUpDown;
+          return <th key={column} scope="col" aria-sort={sortable?(active?(sampleSort.order==='asc'?'ascending':'descending'):'none'):undefined}>
+          {column==='caseid'?label:sortable?<button type="button" aria-label={'Sort by '+label} title={column==='scores'?'Sort by mean evaluator score; missing values appear last.':'Click to change sort order.'}
+           className={'inline-flex items-center gap-1.5 whitespace-nowrap rounded px-1 py-1 hover:bg-muted '+(active?'text-primary':'')}
+           onClick={()=>{setSampleSort(previous=>previous?.column===column
+             ? previous.order==='asc'?{column:column!,order:'desc'}:null
+             : {column:column!,order:'asc'});setSamplePage(0);setSelectedId(null);}}>
+           {label}<SortIcon aria-hidden="true" className="size-3"/>
+          </button>:<SampleColumnFilter label={label!} column={column!} value={columnFilters[column!]??[]}
+           samplesPath={samplesPath} datasetId={datasetFilter} datasetNames={datasetNames}
+           onChange={values=>{setColumnFilters(previous=>{
+            const next={...previous};
+            if(values.length)next[column!]=values;else delete next[column!];
+            return next;
+           });setSamplePage(0);setSelectedId(null);}}/>}
+        </th>;})}</tr></thead>
         <tbody>{pageSamples.map(row => <tr key={row.id}>
           <td><Button variant="link" onClick={() => setSelectedId(row.id)}>{row.id}<ChevronRight /></Button></td>
+          {isGuardrail&&<td className="font-mono text-xs">{row.caseid ?? row.guardrail_result?.caseid ?? '—'}</td>}
           <td>{remote.datasets?.find(d=>d.dataset_id===row.dataset_id)?.name??row.dataset_id??run.snapshot.dataset.name} · v{row.dataset_version??run.snapshot.dataset.version}</td>
           <td><Pill tone={row.status === "PASS" ? "good" : "bad"}>{row.status}</Pill>{row.error && <p className="text-destructive">{row.error}</p>}</td>
           {isGuardrail&&<>
             <td>{row.guardrail_result?.strategy || '—'}</td>
-            <td>{row.guardrail_result?.status === 'ERROR' ? 'ERROR' : row.guardrail_result?.classifications
-              .filter(item=>binding==='ALL'||item.binding_id===binding).map(item=>item.outcome).join(', ') || '—'}</td>
+            <td>{row.guardrail_result?.status === 'ERROR' ? <span>ERROR{row.guardrail_result.state_type&&<small className="block text-muted-foreground">{row.guardrail_result.state_type}</small>}</span> : row.guardrail_result?.classifications
+              .map(item=>item.outcome).join(', ') || '—'}</td>
             <td>{row.guardrail_result?.http_status ?? '—'}</td>
             <td className="whitespace-nowrap">{latencyText(row.guardrail_result?.guardrail_latency_ms)}</td>
           </>}
@@ -1163,11 +1181,11 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
           <td className="max-w-72"><div className="line-clamp-3 break-words">{textValue(row.input)}</div></td>
           <td className="max-w-72"><div className="line-clamp-3 break-words">{textValue(row.output)}</div></td>
         </tr>)}</tbody>
-      </Table>}
+      </Table>
     </section>}
     <Sheet open={!!sample} onOpenChange={open => { if (!open) setSelectedId(null); }}>
       <SheetContent className="overflow-y-auto sm:max-w-2xl">
-        <SheetHeader><SheetTitle>Sample {sample?.id}</SheetTitle><SheetDescription>Persisted input, response, duration and scoring details.</SheetDescription></SheetHeader>
+        <SheetHeader><SheetTitle>Sample {sample?.caseid ?? sample?.id}</SheetTitle><SheetDescription>Persisted input, response, duration and scoring details.</SheetDescription></SheetHeader>
         {sample && <div className="space-y-6 px-5 pb-6">
           <div className="flex gap-3"><Pill>{sample.status}</Pill><Pill>{Math.round(sample.latencyMs)} ms</Pill></div>
           {sample.error && <p role="alert" className="text-destructive">{sample.error}</p>}

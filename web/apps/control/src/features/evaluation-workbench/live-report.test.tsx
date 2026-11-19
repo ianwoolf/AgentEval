@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, it, expect, vi } from 'vitest';
@@ -132,7 +132,7 @@ it('compares datasets and filters sample details within the same evaluation',asy
  const remote=store.evaluations[0]!.remote!;
  remote.datasets=[{dataset_id:'a',dataset_version:1,name:'Dataset A',sample_count:1},{dataset_id:'b',dataset_version:2,name:'Dataset B',sample_count:1}];
  const rows=remote.datasets.map((d,i)=>({id:`sample-${i}`,dataset_id:d.dataset_id,dataset_version:d.dataset_version,input:{text:d.name},output:{},reference:{},status:i?'FAIL':'PASS',latencyMs:10,costUsd:0,error:null,scores:[],trace:[]}));
- vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('/reports/')?Response.json({datasets:remote.datasets!.map((d,i)=>({...d,status:'COMPLETED',completed:1,passed:1-i,failed:i,errors:0,pass_rate:1-i,average_latency_ms:10,scores:[{scorer_id:'mock-score',average:1-i,count:1}]}))}):Response.json({items:rows,total:2})));
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('/reports/')?Response.json({datasets:remote.datasets!.map((d,i)=>({...d,status:'COMPLETED',completed:1,passed:1-i,failed:i,errors:0,pass_rate:1-i,average_latency_ms:10,scores:[{scorer_id:'mock-score',average:1-i,count:1}]}))}):Response.json({items:rows.filter(row=>{const dataset=new URL(url,'http://test').searchParams.get('dataset_id');return !dataset||row.dataset_id===dataset;}),total:new URL(url,'http://test').searchParams.has('dataset_id')?1:2})));
  render(<ReportsPage evaluationId="eval-live" onSelect={()=>{}}/>);
  expect(screen.queryByRole('tab',{name:'Configuration'})).toBeNull();
  await userEvent.click(screen.getByRole('button',{name:'Configuration'}));
@@ -146,12 +146,13 @@ it('compares datasets and filters sample details within the same evaluation',asy
  await userEvent.click(within(comparison).getByRole('button',{name:/Dataset B/}));
  expect(screen.queryByRole('dialog',{name:'Configuration'})).toBeNull();
  expect(screen.getByLabelText('Filter samples by dataset')).toHaveProperty('value','b');
+ await screen.findByRole('button',{name:/sample-1/});
  expect(screen.queryByRole('button',{name:/sample-0/})).toBeNull();
  await userEvent.click(screen.getByRole('button',{name:/sample-1/}));
  expect(within(screen.getByRole('dialog')).getByText(/Dataset B/)).toBeTruthy();
 });
 
-it('shows Guardrail evidence and aspect filtering in Samples only', async () => {
+it('filters Guardrail columns with multi-select and keeps full sample evidence', async () => {
   setup();
   store.evaluations[0]!.remote!.execution_mode = 'guardrail';
   const rows = [
@@ -163,15 +164,31 @@ it('shows Guardrail evidence and aspect filtering in Samples only', async () => 
       guardrail_latency_ms:12.5,scorer_latency_ms:7.5,cost:{amount:.001},
       classifications:[{binding_id:row.binding,outcome:row.outcome,reason:'test'}]},
   }));
-  const fetchMock = vi.fn(async (url:string) => url.includes('/reports/') ? Response.json({
-    datasets:[],binding_results:[{binding_id:'a',aspect_name:'Injection',dataset_id:'dataset-a',dataset_version:1,
-      scorer_id:'classifier',scorer_version:1,processed:1,pending:0,TP:1,FP:0,TN:0,FN:0,errors:0,f1:1,latency:{p95_ms:12.5},cost:{amount:.001}}],
-  }) : Response.json({items:rows,total:2}));
+  const fetchMock = vi.fn(async (url:string) => {
+   if(url.includes('/reports/'))return Response.json({datasets:[]});
+   if(url.includes('/filter-options'))return Response.json({items:['TP','TN'],next_cursor:null});
+   const params=new URL(url,'http://test').searchParams;
+   const filters=JSON.parse(params.get('columns')??'{}');
+   const selected=rows.filter(row=>(!filters.outcome||filters.outcome.includes(row.guardrail_result.classifications[0]!.outcome))
+    &&(!filters.input||JSON.stringify(row.input).includes(filters.input[0])));
+   return Response.json({items:selected,total:selected.length});
+  });
   vi.stubGlobal('fetch', fetchMock);
   render(<ReportsPage evaluationId="eval-live" onSelect={()=>{}}/>);
   await userEvent.click(screen.getByRole('tab',{name:'Samples'}));
-  await screen.findByRole('option',{name:'Injection · dataset-a'});
-  await userEvent.selectOptions(screen.getByLabelText('Guardrail aspect'),'a');
+  expect(screen.queryByLabelText('Guardrail aspect')).toBeNull();
+  expect(screen.queryByLabelText('Classification')).toBeNull();
+  expect(screen.queryByLabelText('Strategy')).toBeNull();
+  await userEvent.click(await screen.findByRole('button',{name:'Outcome filter'}));
+  await userEvent.click(await screen.findByRole('checkbox',{name:'TP'}));
+  await userEvent.click(screen.getByRole('checkbox',{name:'TN'}));
+  await userEvent.click(screen.getByRole('button',{name:'Apply',exact:true}));
+  await screen.findByRole('row',{name:/sample-b/});
+  const requested=fetchMock.mock.calls.filter(([url])=>url.includes('columns=')).at(-1)![0];
+  expect(JSON.parse(new URL(requested,'http://test').searchParams.get('columns')!).outcome).toEqual(['TP','TN']);
+  await userEvent.click(screen.getByRole('button',{name:'Input filter'}));
+  await userEvent.type(screen.getByRole('textbox',{name:'Search input',exact:true}),'sample-a');
+  await userEvent.click(screen.getByRole('button',{name:'Apply',exact:true}));
   const row = await screen.findByRole('row',{name:/sample-a/});
   expect(within(row).getByText('TP')).toBeTruthy();
   expect(within(row).getByText('200')).toBeTruthy();
@@ -179,9 +196,52 @@ it('shows Guardrail evidence and aspect filtering in Samples only', async () => 
   expect(screen.queryByRole('row',{name:/sample-b/})).toBeNull();
   await userEvent.click(within(row).getByRole('button'));
   expect(within(screen.getByRole('dialog')).getByText('Guardrail request details')).toBeTruthy();
-  expect(fetchMock.mock.calls.filter(([url])=>url.includes('/samples?'))).toHaveLength(1);
+  expect(fetchMock.mock.calls.some(([url])=>url.includes('columns='))).toBe(true);
   await userEvent.click(within(screen.getByRole('dialog')).getByRole('button',{name:'Close'}));
+  await userEvent.click(screen.getByRole('button',{name:'Input filter'}));
+  await userEvent.clear(screen.getByRole('textbox',{name:'Search input',exact:true}));
+  await userEvent.type(screen.getByRole('textbox',{name:'Search input',exact:true}),'no-match');
+  await userEvent.click(screen.getByRole('button',{name:'Apply',exact:true}));
+  await screen.findByText('No samples match the current filters.');
+  expect(screen.getByRole('button',{name:'Input filter'})).toBeTruthy();
   await userEvent.click(screen.getByRole('tab',{name:'Overview'}));
   expect(screen.queryByText(/Aspect breakdown/)).toBeNull();
   expect(screen.queryByRole('row',{name:/sample-a/})).toBeNull();
+});
+
+
+it('fetches only the requested samples page and resets pagination when filters change',async()=>{
+ setup();
+ const run=store.evaluations[0]!;
+ run.remote!.datasets=[{dataset_id:'d',dataset_version:1,name:'Dataset D',sample_count:1000}];
+ const fetchMock=vi.fn(async(url:string)=>{
+  if(url.includes('/reports/')) return Response.json({datasets:[],bindings:[]});
+  const params=new URL(url,'http://test').searchParams;
+  const offset=Number(params.get('offset'));
+  return Response.json({total:params.has('dataset_id')?1:1000,items:[{
+   id:`sample-${offset}`,dataset_id:'d',input:{},output:{},status:'PASS',
+   latencyMs:1,scores:[],trace:[],
+  }]});
+ });
+ vi.stubGlobal('fetch',fetchMock);
+ const user=userEvent.setup();
+ render(<ReportsPage evaluationId="eval-live" onSelect={()=>{}}/>);
+ await user.click(screen.getByRole('tab',{name:'Samples'}));
+ await screen.findByRole('row',{name:/sample-0/});
+ expect(fetchMock.mock.calls.filter(([url])=>url.includes('/samples?'))).toHaveLength(1);
+ await user.click(screen.getByRole('button',{name:'Next',exact:true}));
+ await screen.findByRole('row',{name:/sample-100/});
+ expect(fetchMock.mock.calls.some(([url])=>url.includes('offset=100&limit=100'))).toBe(true);
+ expect(screen.queryByRole('button',{name:'Duration filter'})).toBeNull();
+ expect(screen.queryByRole('button',{name:'Scores filter'})).toBeNull();
+ await user.click(screen.getByRole('button',{name:'Sort by Duration'}));
+ await waitFor(()=>expect(fetchMock.mock.calls.at(-1)?.[0]).toContain('offset=0&limit=100&sort_by=duration&sort_order=asc'));
+ await user.click(screen.getByRole('button',{name:'Sort by Duration'}));
+ await waitFor(()=>expect(fetchMock.mock.calls.at(-1)?.[0]).toContain('sort_order=desc'));
+ await user.click(screen.getByRole('button',{name:'Sort by Duration'}));
+ await waitFor(()=>expect(fetchMock.mock.calls.at(-1)?.[0]).not.toContain('sort_by='));
+ await user.selectOptions(screen.getByLabelText('Filter samples by dataset'),'d');
+ await screen.findByRole('row',{name:/sample-0/});
+ expect(fetchMock.mock.calls.at(-1)?.[0]).toContain('offset=0&limit=100&dataset_id=d');
+ expect(screen.queryByText('Page 2 of 10')).toBeNull();
 });

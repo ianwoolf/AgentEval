@@ -124,8 +124,12 @@ export interface Score {
 export interface GuardrailRequestResult {
   request_id: string;
   binding_ids: string[];
+  caseid?: string;
   strategy: string;
   status: string;
+  state_type?: "ok" | "rate-limit" | "timeout" | "error";
+  guardrail_outcome?: string | null;
+  reason?: string | null;
   http_status?: number;
   guardrail_latency_ms: number;
   scorer_latency_ms: number;
@@ -138,6 +142,7 @@ export interface SampleResult {
   dataset_id?: string;
   dataset_version?: number;
   id: string;
+  caseid?: string | null;
   input: Row;
   reference: Row;
   output: Row;

@@ -33,6 +33,42 @@ Web service. The Web container applies Prisma migrations before it starts.
 
 ## Local development
 
+### Existing evaluation Kubernetes environment (WSL)
+
+The rebuilt local cluster runs in WSL Ubuntu with context `kind-dev` and namespace
+`evaluation`. From the repository root in WSL Bash (requires Bash 4+ and `kubectl`):
+
+```bash
+bash scripts/evaluation-k8s.sh up
+bash scripts/evaluation-k8s.sh down
+bash scripts/evaluation-k8s.sh status
+```
+
+The script supports `--context`, `--namespace`, and `--timeout` (seconds).
+Context and namespace also accept `KUBE_CONTEXT` and `KUBE_NAMESPACE` defaults.
+No Python or PowerShell is needed.
+
+`up` reuses the existing resources and scales ES to one replica, waits for readiness,
+then scales all Deployments in the dedicated evaluation namespace to one replica.
+It preserves current images, Services, ConfigMaps and Secrets; it does not reapply
+repository templates or initialize an empty cluster. Local browser access still
+needs port forwarding; in WSL run
+`KUBE_CONTEXT=kind-dev bash scripts/start-ui-forward.sh`.
+
+`down` scales Deployments to zero, suspends unfinished evaluation Jobs with zero
+parallelism, waits for workers to stop, then scales ES to zero. Running evaluations
+are interrupted; `up` does not replay suspended Jobs. Services remain available as
+Kubernetes objects but have no running backends. HPA, CronJob, DaemonSet or unexpected
+StatefulSet controllers cause a preflight failure so they cannot recreate workloads.
+
+Both actions verify that the live ES data mount uses an existing Bound PVC and
+that the StatefulSet retention policy is `Retain` (including the Kubernetes default).
+They resolve the live claim name instead of assuming the repository template, and
+verify that its UID and backing volume remain unchanged. The current claim is
+`data-evaluation-es-0` (10Gi). Neither action deletes PVCs, volumes or namespaces.
+This protects data across normal stop/start; rebuilding/deleting the cluster itself
+still requires a separate ES backup and restore.
+
 Prerequisites: Python 3.12+, Node.js 22+, npm, Docker Desktop, and a project
 virtual environment.
 

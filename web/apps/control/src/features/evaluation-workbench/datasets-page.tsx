@@ -86,6 +86,13 @@ export function DatasetsPage() {
                     required: true,
                     description: "Test strategy",
                   },
+                  {
+                    name: "caseid",
+                    type: "string",
+                    role: "metadata",
+                    required: false,
+                    description: "Unique case ID (optional; generated from row position if empty)",
+                  },
                 ],
                 rows: [],
               },
