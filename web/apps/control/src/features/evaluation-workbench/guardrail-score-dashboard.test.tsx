@@ -29,10 +29,15 @@ it('switches dataset score views and latency and compares saved report totals',a
  expect(screen.queryByRole('region',{name:'Dataset latency'})).toBeNull();
  const table=within(within(screen.getByRole('region',{name:'Dataset scores'})).getByRole('table'));
  expect(table.getAllByRole('columnheader').map(header=>header.textContent)).toEqual([
-  'Requests','Dataset','Precision','Recall','Accuracy','F1 score','P50','P95',
+  'Requests','Dataset','Malicious (Pos)','Benign (Neg)','Precision','Recall','Accuracy','F1 score','Error rate','FPR','FNR','P50','P95',
  ]);
  const cells=within(table.getByRole('row',{name:/Dataset A/})).getAllByRole('cell');
  expect(cells[0].textContent).toBe('10');
+ expect(cells[2].textContent).toBe('-');
+ expect(cells[3].textContent).toBe('-');
+ expect(cells[8].textContent).toBe('-');
+ expect(cells[9].textContent).toBe('-');
+ expect(cells[10].textContent).toBe('-');
  expect(cells.slice(-2).map(cell=>cell.textContent)).toEqual(['10.0 ms','40.0 ms']);
  await user.click(screen.getByRole('button',{name:'Compare',exact:true}));
  await screen.findByRole('option',{name:/eval-other/});
@@ -43,6 +48,24 @@ it('switches dataset score views and latency and compares saved report totals',a
 });
 it('shows N/A for undefined metrics and preserves a true zero',()=>{
  expect(scoreText(null)).toBe('N/A');expect(scoreText(0)).toBe('0.0%');
+});
+
+it('shows dataset label mix, error rate, FPR and FNR without fabricating old data',async()=>{
+ api.mockResolvedValue({items:[]});
+ const current={...report,dataset_results:[
+  {...report.dataset_results[0],label_distribution:{positive:3,negative:7,total:10},error_rate:.2,fpr:.4,fnr:.25},
+  report.dataset_results[1],
+ ]};
+ render(<GuardrailScoreDashboard report={current} evaluationId="current"/>);
+ await userEvent.selectOptions(screen.getByLabelText('Dataset score display'),'table');
+ const table=within(screen.getByRole('region',{name:'Dataset scores'})).getByRole('table');
+ const first=within(within(table).getByRole('row',{name:/Dataset A/})).getAllByRole('cell');
+ expect(first[2].textContent).toBe('30.0% · 3/10');
+ expect(first[3].textContent).toBe('70.0% · 7/10');
+ expect(first.slice(8,11).map(cell=>cell.textContent)).toEqual(['20.0%','40.0%','25.0%']);
+ const old=within(within(table).getByRole('row',{name:/Dataset B/})).getAllByRole('cell');
+ expect(old.slice(2,4).map(cell=>cell.textContent)).toEqual(['-','-']);
+ expect(old.slice(8,11).map(cell=>cell.textContent)).toEqual(['-','-','-']);
 });
 
 

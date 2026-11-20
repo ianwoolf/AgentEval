@@ -8,8 +8,8 @@ export type Metric='precision'|'recall'|'accuracy'|'f1';
 export const metrics:Metric[]=['precision','recall','accuracy','f1'];
 const labels={precision:'Precision',recall:'Recall',accuracy:'Accuracy',f1:'F1 score'};
 const colors=['#6366f1','#059669','#d97706','#db2777'];
-export interface Scores{TP:number;FP:number;TN:number;FN:number;precision:number|null;recall:number|null;accuracy:number|null;f1:number|null;processed:number;errors:number;pending:number;valid_count:number;latency:{average_ms:number|null;p50_ms:number|null;p95_ms:number|null;count:number}}
-export interface DatasetScores extends Scores{dataset_id:string;dataset_version:number;name:string;input_source?:'published'|'upload'}
+export interface Scores{TP:number;FP:number;TN:number;FN:number;precision:number|null;recall:number|null;accuracy:number|null;f1:number|null;fpr?:number|null;fnr?:number|null;error_rate?:number|null;processed:number;errors:number;pending:number;valid_count:number;latency:{average_ms:number|null;p50_ms:number|null;p95_ms:number|null;count:number}}
+export interface DatasetScores extends Scores{dataset_id:string;dataset_version:number;name:string;input_source?:'published'|'upload';label_distribution?:{positive:number;negative:number;total:number}|null}
 export interface GuardrailSummary{evaluation_config?:{id:string;version:number};overall?:Scores;dataset_results?:DatasetScores[];status?:string;guardrail?:{type:string;provider:string;id:string;name:string;registry_revision?:string}}
 export const scoreText=(v:number|null|undefined)=>v==null?'N/A':`${(v*100).toFixed(1)}%`;
 const ms=(v:number|null)=>v==null?'N/A':`${v.toFixed(1)} ms`;
@@ -106,12 +106,22 @@ function LatencyValue({current,reference}:{current:number|null;reference:number|
 function DatasetScoreTable({rows,baselineRows=[],running=false}:{
  rows:DatasetScores[];baselineRows?:DatasetScores[];running?:boolean;
 }){
+ const percent=(value:number|null|undefined)=>value==null?'-':`${(value*100).toFixed(1)}%`;
+ const distribution=(value:DatasetScores['label_distribution'],kind:'positive'|'negative')=>
+  value?.total ? `${percent(value[kind]/value.total)} · ${value[kind]}/${value.total}` : '-';
+ const valueWithBaseline=(value:string,reference:string|undefined)=>
+  <><span>{value}</span>{reference!==undefined&&<div className="mt-0.5 text-[10px] text-muted-foreground">B · {reference}</div>}</>;
  return <div className="[&_table]:text-xs [&_table_td]:px-2.5 [&_table_td]:py-1.5 [&_table_th]:px-2.5 [&_table_th]:py-1.5">
   <Table>
    <thead><tr>
     <th scope="col" title="Guardrail HTTP requests, including failed calls">Requests</th>
     <th scope="col">Dataset</th>
+    <th scope="col" title="Share of dataset labels classified as positive">Malicious (Pos)</th>
+    <th scope="col" title="Share of dataset labels classified as negative">Benign (Neg)</th>
     {metrics.map(m=><th key={m} scope="col">{labels[m]}</th>)}
+    <th scope="col" title="(Timeout + rate-limit + other errors) / total dataset cases">Error rate</th>
+    <th scope="col" title="FP / (TN + FP)">FPR</th>
+    <th scope="col" title="FN / (TP + FN)">FNR</th>
     <th scope="col" title="Guardrail HTTP latency includes failed calls and excludes scoring">P50</th>
     <th scope="col" title="Guardrail HTTP latency includes failed calls and excludes scoring">P95</th>
     {running&&<th scope="col">Errors / pending</th>}
@@ -125,12 +135,16 @@ function DatasetScoreTable({rows,baselineRows=[],running=false}:{
        <span className="ml-2 font-mono text-[10px] text-muted-foreground">{d.dataset_id}</span>}
       {d.input_source==='upload'&&<span className="ml-1 text-muted-foreground">· Uploaded</span>}
      </td>
+     {(['positive','negative'] as const).map(kind=><td key={kind} className="whitespace-nowrap">{valueWithBaseline(
+      distribution(d.label_distribution,kind),baseline?distribution(baseline.label_distribution,kind):undefined)}</td>)}
      {metrics.map(m=><td key={m}><span>{scoreText(d[m])}</span>{baseline&&
       <div className="mt-0.5 flex items-center gap-1.5">
        <span className="text-[10px] text-muted-foreground">B · {scoreText(baseline[m])}</span>
        <ScoreDiff current={d[m]} reference={baseline[m]}/>
       </div>}
      </td>)}
+     {(['error_rate','fpr','fnr'] as const).map(key=><td key={key} className="whitespace-nowrap">{valueWithBaseline(
+      percent(d[key]),baseline?percent(baseline[key]):undefined)}</td>)}
      {(['p50_ms','p95_ms'] as const).map(key=><td key={key} className="whitespace-nowrap">
       <LatencyValue current={d.latency[key]} reference={baseline?.latency[key]}/>
      </td>)}
