@@ -31,7 +31,11 @@ if [[ ${AGENTEVAL_SKIP_BUILD:-0} != 1 ]]; then
 fi
 es_image=$(sed -nE 's/^[[:space:]]*image:[[:space:]]+([^[:space:]]+).*$/\1/p' "$deploy/elasticsearch.yaml")
 if ! docker image inspect "$es_image" >/dev/null 2>&1; then
-  docker pull "$es_image"
+  es_source=${AGENTEVAL_ES_SOURCE:-$es_image}
+  docker pull "$es_source"
+  if [[ "$es_source" != "$es_image" ]]; then
+    docker tag "$es_source" "$es_image"
+  fi
 fi
 kind load docker-image --name "$name" "evaluation-worker:$tag" "evaluation-mock-guardrail:$tag" "evaluation-ui:$tag" "$es_image"
 

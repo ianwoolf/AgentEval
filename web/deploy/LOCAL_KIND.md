@@ -11,6 +11,12 @@ bash scripts/local-kind.sh
 
 前端分支是 `guardrail_eval`。脚本默认创建 `kind-agenteval`，构建并导入 UI、API/runner 和 mock Guardrail 镜像，部署 Elasticsearch 与上传 PVC，再等待应用就绪。默认使用 Docker 引擎的原生架构。首次构建需要访问基础镜像和包仓库。
 
+如果 Docker Hub 上的 Elasticsearch 镜像拉取超时，可切换到 Elastic 官方仓库的同版本镜像：
+
+```bash
+AGENTEVAL_ES_SOURCE=docker.elastic.co/elasticsearch/elasticsearch:8.19.23 bash scripts/local-kind.sh
+```
+
 开启转发后保持终端运行：
 
 ```bash
