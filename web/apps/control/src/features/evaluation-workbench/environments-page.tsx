@@ -38,7 +38,7 @@ export function EnvironmentsPage() {
   const [history, setHistory] = useState<Environment | null>(null);
   return (
     <Frame
-      title="Environments"
+      title="Runner profiles"
       description="Versioned sandbox profiles for repeatable, controlled evaluations."
       action={
         <Button onClick={() => setEditing({ id: uid("env"), versions: [] })}>
@@ -106,7 +106,7 @@ export function EnvironmentsPage() {
       )}
       {history && (
         <Modal
-          title="Environment versions"
+          title="Runner profile versions"
           description="Each evaluation retains the configuration version selected at launch."
           onClose={() => setHistory(null)}
         >

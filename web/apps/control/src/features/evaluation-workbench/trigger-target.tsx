@@ -1,43 +1,35 @@
-import {Fragment,useCallback,useEffect,useRef,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {Plus,X} from 'lucide-react';
 import {useCurrentProjectId} from '@/hooks/use-project';
-import {executionApi,fromRemote,type RemoteRun,type TargetRunConfig} from './remote';
+import {executionApi,fromRemote,type EndpointRegistry,type RemoteRun,type TargetRunConfig} from './remote';
 import {useWorkbench} from './provider';
-import {RunUploadInput,type RunUpload} from './run-upload';
-import type {DatasetVersion} from './contracts';
+import type {RunUpload} from './run-upload';
 import {Button,ErrorText,Field,Input,Modal,Select} from './ui';
 
 type Selection = {dataset_id:string;dataset_version:number;upload_id?:string|undefined};
 type RunSettings = {concurrency:string;provider:string;guardrail:string};
 type ComparisonRow = RunSettings & {id:string};
-function DatasetUpload({projectId,selection,schema,config,labelMapping,onReady}:{
- projectId:string;selection:Selection;schema:DatasetVersion;config:{targetId:string;revision:string};
- labelMapping?:Record<string,string>;onReady(id:string,value:RunUpload|null):void;
-}) {
- const ready=useCallback((value:RunUpload|null)=>onReady(selection.dataset_id,value),[onReady,selection.dataset_id]);
- return <RunUploadInput projectId={projectId} datasetId={selection.dataset_id} version={selection.dataset_version}
-  fields={schema.fields} config={config} labelMapping={labelMapping} onReady={ready}/>;
-}
+const URL_MODE='__endpoint_url';
 export function TriggerTargetDialog(props:{targetId:string;onClose():void;onStarted?(id:string):void}) {
  return <LegacyTriggerTargetDialog {...props}/>;
 }
 function LegacyTriggerTargetDialog({targetId,onClose,onStarted}:{targetId:string;onClose():void;onStarted?(id:string):void}) {
  const projectId=useCurrentProjectId();const {state,setState}=useWorkbench();
- const [registry,setRegistry]=useState<{providers:Array<{id:string;name:string;instances:Array<{id:string;name:string;enabled:boolean;address:string}>}>}>({providers:[]});
+ const [registry,setRegistry]=useState<EndpointRegistry>({providers:[]});
  useEffect(()=>{let active=true;executionApi<typeof registry>(projectId,'guardrail-instances').then(r=>{if(active)setRegistry(r);}).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[projectId]);
  const [config,setConfig]=useState<TargetRunConfig|null>(null);
  const [selected,setSelected]=useState<Selection[]>([]);
- const [uploadRows,setUploadRows]=useState<Record<string,RunUpload|null>>({});
+ const [workbook,setWorkbook]=useState<RunUpload[]|null>(null);
+ const [workbookBusy,setWorkbookBusy]=useState(false);
+ const [workbookSelected,setWorkbookSelected]=useState(false);
+ const workbookRequest=useRef<AbortController|null>(null);
+ useEffect(()=>()=>workbookRequest.current?.abort(),[]);
  const [groupMode,setGroupMode]=useState(false);
  const [single,setSingle]=useState<RunSettings>({concurrency:'',provider:'',guardrail:''});
  const [comparison,setComparison]=useState<ComparisonRow[]>([]);
  const [reviewing,setReviewing]=useState(false);
  const [error,setError]=useState(''),[busy,setBusy]=useState(false);
  const submitted=useRef(false),key=useRef(crypto.randomUUID());
- const ready=useCallback((id:string,value:RunUpload|null)=>{
-  setUploadRows(rows=>({...rows,[id]:value}));
-  key.current=crypto.randomUUID();
- },[]);
  useEffect(()=>{
   let active=true;
   executionApi<TargetRunConfig>(projectId,`targets/${encodeURIComponent(targetId)}/config`).then(c=>{
@@ -50,17 +42,31 @@ function LegacyTriggerTargetDialog({targetId,onClose,onStarted}:{targetId:string
  const datasets=selected.map(selection=>{
   const dataset=state.datasets.find(d=>d.id===selection.dataset_id);
   const version=dataset?.versions.find(v=>v.version===selection.dataset_version);
-  const upload=uploadRows[selection.dataset_id];
-  return {selection,dataset,version,upload,usingUpload:uploadRequired||upload!==undefined};
+  const upload=workbook?.find(item=>item.dataset_id===selection.dataset_id);
+  return {selection,dataset,version,upload,usingUpload:uploadRequired||workbookSelected};
  });
  const sampleCount=datasets.reduce((count,row)=>count+(row.usingUpload?row.upload?.row_count??0:row.version?.rows.length??0),0);
  const isGuardrail=config?.execution_mode==='guardrail';
  const settings=groupMode?comparison:[single];
  const concurrencies=settings.map(s=>Number(s.concurrency));
- const endpointFor=(row:RunSettings)=>registry.providers.find(p=>p.id===row.provider)?.instances.find(i=>i.id===row.guardrail&&i.enabled);
+ const defaultEndpoint=config?.default_endpoint;
+ const defaultProvider=registry.providers.find(p=>p.id===defaultEndpoint?.provider);
+ const defaultInstance=defaultProvider?.instances.find(i=>i.id===defaultEndpoint?.guardrail_id);
+ const endpointFor=(row:RunSettings)=>{
+  if(row.provider===URL_MODE){
+   const matches=registry.providers.flatMap(provider=>provider.instances
+    .filter(endpoint=>endpoint.enabled&&endpoint.address===row.guardrail.trim())
+    .map(endpoint=>({provider:provider.id,endpoint})));
+   return matches.length===1?matches[0].endpoint:matches.find(match=>
+    match.provider===defaultEndpoint?.provider&&match.endpoint.id===defaultEndpoint?.guardrail_id)?.endpoint;
+  }
+  return row.provider
+   ? registry.providers.find(p=>p.id===row.provider)?.instances.find(i=>i.id===row.guardrail&&i.enabled)
+   : defaultInstance?.enabled ? defaultInstance : undefined;
+ };
  const canReview=!!config&&settings.every(s=>(!isGuardrail||endpointFor(s))&&/^\d+$/.test(s.concurrency)&&Number.isSafeInteger(Number(s.concurrency))&&Number(s.concurrency)>=1)&&
   (!groupMode||(comparison.length>=2&&new Set(concurrencies).size===comparison.length));
- const canRun=canReview&&sampleCount<=10000&&datasets.length>0&&datasets.every(row=>
+ const canRun=canReview&&(!workbookSelected||!!workbook)&&sampleCount<=10000&&datasets.length>0&&datasets.every(row=>
   row.usingUpload ? row.version&&row.upload : row.version?.rows.length);
  async function run() {
    if(submitted.current||!reviewing||!config||!canRun)return;submitted.current=true;setBusy(true);setError('');
@@ -69,7 +75,9 @@ function LegacyTriggerTargetDialog({targetId,onClose,onStarted}:{targetId:string
     const targetPath=`targets/${encodeURIComponent(targetId)}`;
     const shared={config_revision:config.revision,datasets:datasets.map(({selection,upload})=>
      upload?{...selection,upload_id:upload.id}:selection)};
-    const connection=(row:RunSettings)=>({provider:row.provider,guardrail_id:row.guardrail});
+    const connection=(row:RunSettings)=>row.provider===URL_MODE
+     ? {endpoint_url:row.guardrail.trim()}
+     : row.provider?{provider:row.provider,guardrail_id:row.guardrail}:null;
     const headers={'Content-Type':'application/json','Idempotency-Key':runKey};
     const started=groupMode
      ?(await executionApi<{items:RemoteRun[]}>(projectId,`${targetPath}/run-comparison`,{
@@ -81,6 +89,29 @@ function LegacyTriggerTargetDialog({targetId,onClose,onStarted}:{targetId:string
     setState(s=>({...s,evaluations:[...started.map(fromRemote),...s.evaluations.filter(e=>!started.some(run=>run.id===e.id))]}));
     onClose();onStarted?.(groupMode?runKey:started[0].id);
    }catch(e){setError((e as Error).message);submitted.current=false;}finally{setBusy(false);}
+ }
+ async function uploadWorkbook(file:File) {
+  if(!config)return;
+  workbookRequest.current?.abort();
+  setWorkbookSelected(true);
+  setWorkbook(null);
+  key.current=crypto.randomUUID();
+  setError('');
+  if(!/\.xlsx$/i.test(file.name)||!file.size||file.size>8_000_000){
+   setError('Choose a nonempty XLSX workbook up to 8 MB.');
+   return;
+  }
+  const controller=new AbortController();
+  workbookRequest.current=controller;
+  setWorkbookBusy(true);
+  try{
+   const path=`targets/${encodeURIComponent(targetId)}/benchmark-upload?config_revision=${encodeURIComponent(config.revision)}`;
+   const result=await executionApi<{items:RunUpload[]}>(projectId,path,{
+    method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file,signal:controller.signal,
+   });
+   if(!controller.signal.aborted)setWorkbook(result.items);
+  }catch(e){if(!controller.signal.aborted)setError((e as Error).message);}
+  finally{if(!controller.signal.aborted)setWorkbookBusy(false);}
  }
  function setComparisonMode(enabled:boolean) {
   if(enabled&&!comparison.length){
@@ -105,14 +136,19 @@ function LegacyTriggerTargetDialog({targetId,onClose,onStarted}:{targetId:string
   const provider=registry.providers.find(p=>p.id===row.provider);
   return <>
     <Field label="Provider *"><Select className="!h-8" value={row.provider} onChange={e=>update({provider:e.target.value,guardrail:''})}>
-     <option value="">Select provider</option>
+     <option value="">{defaultEndpoint?`Use default (${defaultProvider?.name??defaultEndpoint.provider})`:'Select provider'}</option>
+     <option value={URL_MODE}>Enter endpoint URL</option>
      {registry.providers.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
     </Select></Field>
-    <Field label="Guardrail endpoint *"><Select className="!h-8" disabled={!provider} value={row.guardrail}
+    {row.provider===URL_MODE?<Field label="Endpoint URL *"
+     hint={row.guardrail.trim()&&!endpointFor(row)?'Use the exact URL of a uniquely matched, enabled endpoint.':'Enter the URL of an enabled Guardrail endpoint.'}>
+     <Input type="url" className="h-8" value={row.guardrail} placeholder="https://guardrail.example/scans"
+      onChange={e=>update({guardrail:e.target.value})}/>
+    </Field>:<Field label="Guardrail endpoint *"><Select className="!h-8" disabled={!provider} value={row.guardrail}
      title={endpointFor(row)?.address} onChange={e=>update({guardrail:e.target.value})}>
-     <option value="">Select endpoint</option>
+     <option value="">{!row.provider&&defaultEndpoint?(defaultInstance?.name??defaultEndpoint.guardrail_id):'Select endpoint'}</option>
      {provider?.instances.map(i=><option key={i.id} value={i.id} disabled={!i.enabled}>{i.name||i.id} · {i.id}{!i.enabled?' (disabled)':''}</option>)}
-    </Select></Field>
+    </Select></Field>}
  </>;
  }
  return <Modal title="Trigger evaluation" description={`Set run options for ${target?.name??targetId}, then confirm its configured datasets.`} onClose={onClose} footer={<>
@@ -177,40 +213,46 @@ function LegacyTriggerTargetDialog({targetId,onClose,onStarted}:{targetId:string
    </>}
   </fieldset>}
   <div hidden={!reviewing}>
-  <fieldset disabled={busy||!config} className="space-y-2">
-   <legend className="mb-1 text-sm font-medium">Datasets · {datasets.length}</legend>
-   <p className="text-xs text-muted-foreground">{uploadRequired?'Upload a file for each pinned dataset.':'Use published rows or upload CSV/XLSX.'} {groupMode&&'All runs in this group use the same cases.'} · {sampleCount.toLocaleString()} samples</p>
+  <fieldset disabled={busy||workbookBusy||!config} className="space-y-2">
+   <legend className="mb-1 text-sm font-medium">{config?.benchmark_dataset_name||target?.name||'Evaluation dataset'} · {datasets.length} benchmarks</legend>
+   <details className="rounded border px-3 py-2">
+    <summary className="cursor-pointer text-sm">
+     Upload Excel {workbookBusy?'· validating…':workbook?'· validated':workbookSelected?'· review error':''}
+    </summary>
+    <div className="mt-2 space-y-2">
+     <Field label="Upload benchmark workbook (.xlsx)" hint="Use one tab per benchmark. Tab names and required columns are listed below.">
+      <Input type="file" accept=".xlsx" onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void uploadWorkbook(file);}}/>
+     </Field>
+     {workbookBusy&&<p role="status" className="text-xs">Validating workbook…</p>}
+     {workbookSelected&&!workbookBusy&&<div className="flex items-center gap-2 text-xs">
+      {workbook&&<span>Workbook validated</span>}
+      <Button size="xs" variant="outline" onClick={()=>{setWorkbook(null);setWorkbookSelected(false);setError('');key.current=crypto.randomUUID();}}>Remove workbook</Button>
+     </div>}
+    </div>
+   </details>
+   <p className="text-xs text-muted-foreground">{uploadRequired?'Upload one workbook with every benchmark sheet.':'Use published cases or upload one Excel workbook.'} {groupMode&&'All runs in this group use the same cases.'} · {sampleCount.toLocaleString()} samples</p>
    {sampleCount>10000&&<ErrorText message="A run supports up to 10,000 samples across all datasets."/>}
    <div className="overflow-x-auto rounded-md border">
     <table className="w-full border-collapse text-left text-xs [&_th]:px-3 [&_th]:py-2 [&_th]:font-medium [&_td]:px-3 [&_td]:py-1.5">
-     <thead className="bg-muted/40 text-muted-foreground"><tr><th>Dataset</th><th>Evaluator</th><th>Rows</th><th>Source</th></tr></thead>
+     <thead className="bg-muted/40 text-muted-foreground"><tr><th>Benchmark</th><th>Evaluator</th><th>Rows</th><th>Source</th></tr></thead>
      <tbody>{datasets.map(({selection,dataset,version,upload,usingUpload})=>{
       const id=selection.dataset_id;
       const name=version?.name??dataset?.draft.name??id;
+      const benchmark=config?.benchmarks?.find(b=>b.dataset_id===id)?.name??name;
       const duplicateName=datasets.some(row=>row.selection.dataset_id!==id&&(row.version?.name??row.dataset?.draft.name)===name);
       const binding=config?.guardrail_bindings?.find(b=>b.dataset_id===id&&b.dataset_version===selection.dataset_version);
       const scorerName=(scorerId:string)=>state.scorers.find(s=>s.id===scorerId)?.draft.name??scorerId;
       const scorers=binding?`${scorerName(binding.scorer_id)} · v${binding.scorer_version}`:
        (config?.scorer_selection==='dataset'?version?.scorerIds:config?.scorer_ids)?.map(scorerName).join(', ');
-      return <Fragment key={id}>
-       <tr className="border-t">
+      return <tr key={id} className="border-t">
         <th scope="row" title={version?.objective}>{name} <span className="whitespace-nowrap text-muted-foreground">· v{selection.dataset_version}</span>
+         {version&&<span className="block font-normal text-muted-foreground">Tab: {benchmark} · Required: {version.fields.filter(f=>f.required).map(f=>f.name).join(', ')||'—'}</span>}
          {duplicateName&&<span className="block font-mono text-[10px] text-muted-foreground">{id}</span>}</th>
         {version?<><td title={binding?.aspect_name}>{scorers||'—'}</td>
          <td className="tabular-nums">{usingUpload?upload?.row_count??'—':version.rows.length}</td>
-         <td className="whitespace-nowrap">{usingUpload?
-          <><span>{upload?'Uploaded':'Upload required'}</span>{!uploadRequired&&<Button size="sm" variant="ghost" onClick={()=>{
-           setUploadRows(rows=>{const next={...rows};delete next[id];return next;});
-           key.current=crypto.randomUUID();
-          }}>Use published</Button>}</>:
-          <><span className="text-muted-foreground">Published</span><Button size="sm" variant="ghost" aria-label={`Upload CSV or Excel for ${name}${duplicateName?` (${id})`:''}`} onClick={()=>ready(id,null)}>Upload</Button></>}
-         </td></>:<td colSpan={3}><p role="alert">Pinned version unavailable. Update the Evaluation configuration.</p></td>}
-       </tr>
-       {config&&version&&(uploadRequired||uploadRows[id]!==undefined)&&<tr>
-        <td colSpan={4} className="border-t !p-0"><DatasetUpload projectId={projectId} selection={selection} schema={version}
-         config={{targetId,revision:config.revision}} labelMapping={binding?.label_mapping??version.guardrail?.label_mapping} onReady={ready}/></td>
-       </tr>}
-      </Fragment>;
+         <td className="whitespace-nowrap">{usingUpload?(upload?'Uploaded':'Awaiting workbook'):'Published'}</td></>:
+          <td colSpan={3}><p role="alert">Pinned version unavailable. Update the Evaluation configuration.</p></td>}
+       </tr>;
      })}</tbody>
     </table>
    </div>

@@ -25,7 +25,7 @@ import {
   Textarea,
   textValue,
 } from "./ui";
-export function DatasetsPage() {
+export function DatasetsPage({benchmarkLabels=false}:{benchmarkLabels?:boolean} = {}) {
   const { state, saveDataset } = useWorkbench();
   const [selected, setSelected] = useState<Dataset | null>(null);
   const [search, setSearch] = useState("");
@@ -36,6 +36,7 @@ export function DatasetsPage() {
       <DatasetEditor
         key={selected.id}
         initial={selected}
+        benchmarkLabels={benchmarkLabels}
         onSave={save}
         onBack={() => setSelected(null)}
       />
@@ -49,8 +50,8 @@ export function DatasetsPage() {
   );
   return (
     <Frame
-      title="Datasets"
-      description="Reusable evaluation data. Define what to measure, independently of the target you test."
+      title={benchmarkLabels?"Benchmarks":"Datasets"}
+      description={benchmarkLabels?"Manage reusable benchmark cases and publish versions for evaluation datasets.":"Reusable evaluation data."}
       action={
         <Button
           onClick={() =>
@@ -101,7 +102,7 @@ export function DatasetsPage() {
           }
         >
           <Plus />
-          New dataset
+          {benchmarkLabels?"New benchmark":"New dataset"}
         </Button>
       }
     >
@@ -174,8 +175,7 @@ export function DatasetsPage() {
         </Table>
       ) : (
         <Empty>
-          No datasets found. Create a dataset to define your first evaluation
-          cases.
+          {benchmarkLabels?"No benchmarks found. Create a benchmark to add evaluation cases.":"No datasets found. Create a dataset to define your first evaluation cases."}
         </Empty>
       )}
     </Frame>
@@ -183,10 +183,12 @@ export function DatasetsPage() {
 }
 function DatasetEditor({
   initial,
+  benchmarkLabels,
   onSave,
   onBack,
 }: {
   initial: Dataset;
+  benchmarkLabels: boolean;
   onSave(d: Dataset): Promise<Dataset>;
   onBack(): void;
 }) {
@@ -253,7 +255,7 @@ function DatasetEditor({
     });
   return (
     <Frame
-      title={d.name || "New dataset"}
+      title={d.name || (benchmarkLabels?"New benchmark":"New dataset")}
       description="Draft changes never modify published versions or historical reports."
       action={
         <div className="flex gap-2">
@@ -266,7 +268,7 @@ function DatasetEditor({
     >
       <Button variant="ghost" className="w-fit" onClick={onBack}>
         <ArrowLeft />
-        All datasets
+        {benchmarkLabels?"All benchmarks":"All datasets"}
       </Button>
       <ErrorText message={error} />
       {notice && (
@@ -303,7 +305,7 @@ function DatasetEditor({
               {d.evaluation_type === "guardrail" ? "Guardrail classification" : "Generic"}
             </div>
           </div>
-          <Field label="Dataset objective">
+          <Field label={benchmarkLabels?"Benchmark objective":"Dataset objective"}>
             <Textarea
               rows={2}
               className="min-h-14"

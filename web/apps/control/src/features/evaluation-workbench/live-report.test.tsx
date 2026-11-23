@@ -43,12 +43,13 @@ it('shows group evidence on the same page and supports explicit comparison', asy
  const original=store.evaluations[0]!;
  function member(id:string, group:string|null, concurrency:number):Evaluation {
   return {...original,id,name:id,snapshot:{...original.snapshot,environment:{...original.snapshot.environment,name:"Environment "+id}},remote:{...original.remote!,id,experiment_id:`exp-${id}`,
-   execution_mode:'guardrail',concurrency_group:group,concurrency}};
+   execution_mode:'guardrail',concurrency_group:group,concurrency,
+   datasets:[{dataset_id:'d',dataset_version:id==='b8'?2:1,name:'Dataset',sample_count:1}]}};
  }
  store.evaluations=[member('a8','group-a',8),member('a2','group-a',2),member('b2','group-b',2),member('b8','group-b',8),member('single',null,8)];
  const overall={TP:1,FP:0,TN:0,FN:0,processed:1,errors:0,pending:0,precision:1,recall:1,accuracy:1,f1:1,latency:{count:1,p50_ms:1,p95_ms:2}};
  vi.stubGlobal('fetch',vi.fn(async (url:string)=>{
-  if(url.includes('/reports/'))return Response.json({overall,dataset_results:[{...overall,dataset_id:'d',dataset_version:1,name:'Dataset',input_source:'published',latency:{count:1,p50_ms:1,p95_ms:1}}],evaluation_config:{id:'cfg',version:8},
+  if(url.includes('/reports/'))return Response.json({overall,dataset_results:[{...overall,dataset_id:'d',dataset_version:url.includes('exp-b8')?2:1,name:'Dataset',input_source:'published',label_distribution:{positive:1,negative:0,total:1},error_rate:0,fpr:null,fnr:0,latency:{count:1,p50_ms:1,p95_ms:1}}],evaluation_config:{id:'cfg',version:url.includes('exp-b8')?9:8},
    guardrail:{provider:'nemo',id:'endpoint-a',name:'Endpoint A'}});
   const sampleRun = url.match(/experiments\/exp-(a2|a8)\/samples/)?.[1];
   if (sampleRun) return Response.json({total:1,items:[{
@@ -73,14 +74,18 @@ it('shows group evidence on the same page and supports explicit comparison', asy
  await user.selectOptions(chart.getByRole('combobox',{name:'Run chart metric'}),'latency');
  expect(chart.getByRole('img',{name:'Dataset · v1 · P95 · Run 2 · 1.0 ms'})).toBeTruthy();
  expect(within(chart.getByRole('table')).getAllByRole('row')).toHaveLength(3);
+ expect(within(chart.getByRole('table')).getAllByRole('columnheader').map(cell=>cell.textContent)).toEqual([
+  'Requests','Dataset','Run','Malicious (Pos)','Benign (Neg)','Precision','Recall','Accuracy','F1 score','Error rate','FPR','FNR','P50','P95',
+ ]);
+ expect(within(chart.getByRole('table')).getAllByText('100.0% · 1/1')).toHaveLength(2);
  await user.selectOptions(chart.getByRole('combobox',{name:'Runs shown in chart and table'}),'a8');
  expect(chart.queryByRole('img',{name:/P95 · Run 1/})).toBeNull();
  expect(chart.getByRole('img',{name:'Dataset · v1 · P95 · Run 2 · 1.0 ms'})).toBeTruthy();
  expect(within(chart.getByRole('table')).getAllByRole('row')).toHaveLength(2);
  await user.click(screen.getByRole('button',{name:'View report for run 1'}));
- expect(await screen.findByRole('region',{name:'Dataset scores'})).toBeTruthy();
+ expect(await screen.findByRole('region',{name:'Benchmark scores'})).toBeTruthy();
  await user.click(screen.getByRole('button',{name:'Back to run group'}));
- expect(screen.queryByRole('region',{name:'Dataset scores'})).toBeNull();
+ expect(screen.queryByRole('region',{name:'Benchmark scores'})).toBeNull();
  const counts=await screen.findByRole('region',{name:'Classification counts'});
  expect(within(counts).getAllByRole('listitem')).toHaveLength(2);
  await user.click(screen.getByRole('tab',{name:'Samples'}));
@@ -91,7 +96,11 @@ it('shows group evidence on the same page and supports explicit comparison', asy
  expect(screen.queryByRole('button',{name:'Back to run group'})).toBeNull();
  await user.click(screen.getByRole('button',{name:'Compare',exact:true}));
  await user.selectOptions(screen.getByLabelText('A · Current evaluation run'),'a2');
- await user.selectOptions(screen.getByLabelText('B · Comparison run'),'b8');
+ await user.click(screen.getByRole('button',{name:'B · Comparison run'}));
+ const option=within(screen.getByRole('listbox',{name:'Comparison runs'})).getByRole('option',{name:/Concurrency 8.*Different benchmark version/});
+ expect(option.className).toContain('hover:bg-muted');
+ await user.click(option);
+ expect(screen.getByText(/Dataset versions differ/)).toBeTruthy();
  await user.click(screen.getByRole('button',{name:'Apply comparison'}));
  const summary=within(await screen.findByRole('region',{name:'Summary'}));
  const compared=within(await summary.findByRole('row',{name:/B · Compared report/}));
@@ -100,6 +109,8 @@ it('shows group evidence on the same page and supports explicit comparison', asy
  expect(current.getByRole('cell',{name:/Environment a2/})).toBeTruthy();
  expect(compared.getByRole('cell',{name:'8'})).toBeTruthy();
  expect(compared.getByRole('cell',{name:/Environment b8/})).toBeTruthy();
+ expect(screen.getByLabelText('Separate benchmark charts')).toBeTruthy();
+ expect(within(screen.getByRole('region',{name:'Selected dataset scores'})).getByText('Dataset · v2')).toBeTruthy();
  await user.click(screen.getByRole('button',{name:'Back to run group'}));
  expect(screen.getByRole('region',{name:'Summary'})).toBeTruthy();
 });
@@ -137,7 +148,7 @@ it('compares datasets and filters sample details within the same evaluation',asy
  expect(screen.queryByRole('tab',{name:'Configuration'})).toBeNull();
  await userEvent.click(screen.getByRole('button',{name:'Configuration'}));
  const configuration=screen.getByRole('dialog',{name:'Configuration'});
- const comparison=await within(configuration).findByRole('region',{name:'Datasets'});
+ const comparison=await within(configuration).findByRole('region',{name:'Benchmarks'});
  const scorers=within(configuration).getByRole('region',{name:'Evaluators'});
  expect(within(comparison).getByText('100.0%')).toBeTruthy();
  expect(within(comparison).getByText('0.0%')).toBeTruthy();
@@ -145,7 +156,7 @@ it('compares datasets and filters sample details within the same evaluation',asy
  expect(within(scorers).getAllByText('mock-score',{exact:true})).toHaveLength(1);
  await userEvent.click(within(comparison).getByRole('button',{name:/Dataset B/}));
  expect(screen.queryByRole('dialog',{name:'Configuration'})).toBeNull();
- expect(screen.getByLabelText('Filter samples by dataset')).toHaveProperty('value','b');
+ expect(screen.getByLabelText('Filter samples by benchmark')).toHaveProperty('value','b');
  await screen.findByRole('button',{name:/sample-1/});
  expect(screen.queryByRole('button',{name:/sample-0/})).toBeNull();
  await userEvent.click(screen.getByRole('button',{name:/sample-1/}));
@@ -240,7 +251,7 @@ it('fetches only the requested samples page and resets pagination when filters c
  await waitFor(()=>expect(fetchMock.mock.calls.at(-1)?.[0]).toContain('sort_order=desc'));
  await user.click(screen.getByRole('button',{name:'Sort by Duration'}));
  await waitFor(()=>expect(fetchMock.mock.calls.at(-1)?.[0]).not.toContain('sort_by='));
- await user.selectOptions(screen.getByLabelText('Filter samples by dataset'),'d');
+ await user.selectOptions(screen.getByLabelText('Filter samples by benchmark'),'d');
  await screen.findByRole('row',{name:/sample-0/});
  expect(fetchMock.mock.calls.at(-1)?.[0]).toContain('offset=0&limit=100&dataset_id=d');
  expect(screen.queryByText('Page 2 of 10')).toBeNull();

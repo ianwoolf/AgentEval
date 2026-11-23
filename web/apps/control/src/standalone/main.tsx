@@ -5,6 +5,8 @@ import { createRootRoute, createRoute, createRouter, RouterProvider, Outlet, Lin
 import { WorkbenchProvider } from '@/features/evaluation-workbench/provider';
 import { EvalPage } from '@/features/evaluation-workbench/eval-page';
 import { DatasetsPage } from '@/features/evaluation-workbench/datasets-page';
+import { EvaluationDatasetsPage } from '@/features/evaluation-workbench/evaluation-datasets-page';
+import { Tabs } from '@/features/evaluation-workbench/ui';
 import { EnvironmentsPage } from '@/features/evaluation-workbench/environments-page';
 import { ScorersPage } from '@/features/evaluation-workbench/scorers-page';
 import { CleanupAdminPage } from '@/features/evaluation-workbench/cleanup-admin-page';
@@ -12,7 +14,15 @@ import { ReportsPage } from '@/features/evaluation-workbench/reports-page';
 import { evaluationRuntime } from '@/features/evaluation-workbench/runtime';
 import '../styles.css';
 
-const pages = [['catalog', 'Evaluation'], ['datasets', 'Datasets'], ['scorers', 'Evaluators'], ['environments', 'Environments'], ['reports', 'Reports']] as const;
+const pages = [['catalog', 'Evaluation'], ['datasets', 'Datasets'], ['scorers', 'Evaluators'], ['environments', 'Runner profiles'], ['reports', 'Reports']] as const;
+
+function DataWorkspace({initialTab='Datasets'}:{initialTab?:string}) {
+  const [tab,setTab]=useState(initialTab);
+  return <div className="space-y-3">
+    <Tabs items={['Datasets','Benchmark library']} active={tab} onChange={setTab}/>
+    {tab==='Datasets'?<EvaluationDatasetsPage/>:<DatasetsPage benchmarkLabels/>}
+  </div>;
+}
 function Shell() {
   const projectId = evaluationRuntime().projectId;
   const [admin,setAdmin]=useState(false);
@@ -22,20 +32,21 @@ function Shell() {
       <Link to="/$projectId/evaluation/catalog" params={{projectId}} className="text-xl font-semibold">AgentEval</Link>
       <nav aria-label="Evaluation navigation" className="flex flex-wrap gap-2">{pages.filter(([page])=>admin||page==='catalog'||page==='reports').map(([page,label]) =>
         <Link key={page} to={`/$projectId/evaluation/${page}`} params={{projectId}} className="rounded-md px-3 py-2 text-sm" activeProps={{className:'bg-primary/10 text-primary'}}>{label}</Link>)}</nav><button className="ml-auto rounded border px-3 py-1.5 text-sm" onClick={()=>{setAdmin(!admin);router.navigate({to:'/$projectId/evaluation/catalog',params:{projectId}});}}>{admin?'Switch to operator':'Manage workspace'}</button>
-    </div></header><main id="main-content" className="mx-auto max-w-7xl p-4">{admin||!['datasets','scorers','environments'].some(page=>location.pathname.endsWith('/'+page))?<Outlet/>:<EvalPage/>}</main>
+    </div></header><main id="main-content" className="mx-auto max-w-7xl p-4">{admin||!['datasets','benchmarks','scorers','environments'].some(page=>location.pathname.endsWith('/'+page))?<Outlet/>:<EvalPage/>}</main>
   </div></WorkbenchProvider></AdminViewContext>;
 }
 const root = createRootRoute({component: Shell, notFoundComponent: () => <p>Page not found.</p>});
 const home = createRoute({getParentRoute:()=>root,path:'/',beforeLoad:()=>{throw redirect({to:'/$projectId/evaluation/catalog',params:{projectId:evaluationRuntime().projectId}});}});
 const catalog = createRoute({getParentRoute:()=>root,path:'$projectId/evaluation/catalog',component:EvalPage});
-const datasets = createRoute({getParentRoute:()=>root,path:'$projectId/evaluation/datasets',component:DatasetsPage});
+const datasets = createRoute({getParentRoute:()=>root,path:'$projectId/evaluation/datasets',component:()=> <DataWorkspace/>});
+const benchmarks = createRoute({getParentRoute:()=>root,path:'$projectId/evaluation/benchmarks',component:()=> <DataWorkspace initialTab="Benchmark library"/>});
 const environments = createRoute({getParentRoute:()=>root,path:'$projectId/evaluation/environments',component:EnvironmentsPage});
 const scorers = createRoute({getParentRoute:()=>root,path:'$projectId/evaluation/scorers',component:ScorersPage});
 const reports = createRoute({getParentRoute:()=>root,path:'$projectId/evaluation/reports',
   validateSearch:(search:Record<string,unknown>)=>({evaluationId:typeof search.evaluationId==='string'?search.evaluationId:''}),
   component:()=>{const {evaluationId}=reports.useSearch();return <ReportsPage evaluationId={evaluationId} onSelect={id=>router.history.push(`/${encodeURIComponent(evaluationRuntime().projectId)}/evaluation/reports?evaluationId=${encodeURIComponent(id)}`)}/>;}});
 const cleanupAdmin = createRoute({getParentRoute:()=>root,path:'$projectId/evaluation/admin/cleanup',component:CleanupAdminPage});
-const router = createRouter({routeTree:root.addChildren([home,catalog,datasets,environments,scorers,reports,cleanupAdmin])});
+const router = createRouter({routeTree:root.addChildren([home,catalog,datasets,benchmarks,environments,scorers,reports,cleanupAdmin])});
 
 async function start() {
   const response = await fetch('/evaluation-config.json', {cache:'no-store'});

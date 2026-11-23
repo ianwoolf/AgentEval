@@ -50,7 +50,7 @@ export function ReportConfig({ snapshot }: { snapshot: EvaluationSnapshot }) {
     {
       key: "dataset" as const,
       icon: Database,
-      label: "Dataset",
+      label: "Benchmark",
       name: dataset.name,
       detail: `v${dataset.version} · ${dataset.rows.length} cases · ${dataset.fields.length} fields`,
       extra: dataset.objective,
@@ -97,7 +97,7 @@ export function ReportConfig({ snapshot }: { snapshot: EvaluationSnapshot }) {
       </div>
       {section && (
         <Modal
-          title={`${section === "target" ? "Target" : section === "environment" ? "Environment" : "Dataset"} configuration`}
+          title={`${section === "target" ? "Target" : section === "environment" ? "Environment" : "Benchmark"} configuration`}
           description="Captured when this evaluation started. Later resource changes do not modify this report. All runtime identifiers are demo configuration."
           onClose={() => setSection(null)}
         >
@@ -168,10 +168,10 @@ export function ReportConfig({ snapshot }: { snapshot: EvaluationSnapshot }) {
           {section === "dataset" && (
             <>
               <Details
-                title="Dataset"
+                title="Benchmark"
                 items={[
                   ["Name", dataset.name],
-                  ["Dataset ID", snapshot.datasetId],
+                  ["Benchmark ID", snapshot.datasetId],
                   ["Version", `v${dataset.version}`],
                   ["Cases", dataset.rows.length],
                   ["Objective", dataset.objective],

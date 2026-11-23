@@ -2,35 +2,38 @@
 set -euo pipefail
 
 port="${1:-8080}"
-es_port="${2:-9200}"
-context="${KUBE_CONTEXT:-docker-desktop}"
+es_port="${2:-}"
 namespace="${KUBE_NAMESPACE:-evaluation}"
 
 if [[ ! "$port" =~ ^[0-9]{1,5}$ ]] || (( 10#$port < 1 || 10#$port > 65535 )); then
   echo "Usage: bash scripts/start-ui-forward.sh [port: 1-65535]" >&2
   exit 1
 fi
-if [[ ! "$es_port" =~ ^[0-9]{1,5}$ ]] || (( 10#$es_port < 1 || 10#$es_port > 65535 )); then
+if [[ -n "$es_port" ]] && { [[ ! "$es_port" =~ ^[0-9]{1,5}$ ]] || (( 10#$es_port < 1 || 10#$es_port > 65535 )); }; then
   echo 'Usage: bash scripts/start-ui-forward.sh [ui-port] [es-port]' >&2
   exit 1
 fi
 port=$((10#$port))
-es_port=$((10#$es_port))
-if (( port == es_port )); then
+if [[ -n "$es_port" ]] && (( port == 10#$es_port )); then
   echo 'UI and ES must use different local ports.' >&2
   exit 1
 fi
 
 if ! command -v kubectl >/dev/null 2>&1; then
-  echo 'kubectl was not found. Enable Docker Desktop WSL integration for this distribution.' >&2
+  echo 'kubectl was not found. Install it and select your Kubernetes context.' >&2
   exit 1
 fi
 
-kubectl --context "$context" -n "$namespace" get service evaluation-ui evaluation-es
+context="${KUBE_CONTEXT:-$(kubectl config current-context)}"
+kubectl --context "$context" -n "$namespace" get service evaluation-ui
 
 echo "UI: http://127.0.0.1:$port/individual/evaluation/catalog"
-echo "ES: http://127.0.0.1:$es_port"
 echo 'Keep this terminal open. Press Ctrl+C to stop forwarding.'
+if [[ -z "$es_port" ]]; then
+  exec kubectl --context "$context" -n "$namespace" port-forward service/evaluation-ui "$port:8080" --address 127.0.0.1
+fi
+kubectl --context "$context" -n "$namespace" get service evaluation-es
+echo "ES: http://127.0.0.1:$es_port"
 pids=()
 cleanup() {
   trap - EXIT INT TERM
@@ -50,8 +53,11 @@ pids+=("$!")
 kubectl --context "$context" -n "$namespace" \
   port-forward service/evaluation-es "$es_port:9200" --address 127.0.0.1 &
 pids+=("$!")
-# If either forward exits, stop the other rather than leaving a partial setup.
-status=0
-wait -n "${pids[@]}" || status=$?
-echo 'Port forwarding stopped.' >&2
-exit "$status"
+# macOS ships Bash 3, which does not have wait -n.
+while kill -0 "${pids[0]}" 2>/dev/null && kill -0 "${pids[1]}" 2>/dev/null; do sleep 1; done
+for pid in "${pids[@]}"; do
+  if ! kill -0 "$pid" 2>/dev/null; then
+    wait "$pid"
+    break
+  fi
+done

@@ -2,7 +2,7 @@ import {TraceViewer} from './trace-viewer';
 import {SampleColumnFilter} from './sample-column-filter';
 import {aspectLabels} from "./criteria";
 import {GuardrailReport, type BindingResult} from './guardrail-report';
-import {RunMetricsTable, scoreText, type DatasetScores, type GuardrailSummary} from './guardrail-score-dashboard';
+import {RunMetricsTable, datasetPercentText, labelShareText, sameDatasetIds, scoreText, type DatasetScores, type GuardrailSummary} from './guardrail-score-dashboard';
 import { ReportConfig } from "./report-config";
 import { useEffect, useState, type ReactNode } from "react";
 import { useCurrentProjectId } from "@/hooks/use-project";
@@ -619,52 +619,56 @@ function CompareRuns({sources,current,catalog,active,onClear,onApply}: {
   onClear?():void; onApply(source:Evaluation,reference:Evaluation):void;
 }) {
   const [open,setOpen]=useState(false);
+  const [referenceOpen,setReferenceOpen]=useState(false);
   const [sourceId,setSourceId]=useState(current.id);
   const [referenceId,setReferenceId]=useState('');
   const source=sources.find(run=>run.id===sourceId) ?? current;
-  const sourceTarget=source.snapshot.target;
-  const usesUploadedRows=(run:Evaluation)=>run.remote?.datasets?.some(dataset=>dataset.input_source==='upload');
-  const datasetKeys=(run:Evaluation)=>run.remote?.datasets?.map(dataset=>`${dataset.dataset_id}:${dataset.dataset_version}`).sort().join('|');
-  const sourceDatasets=datasetKeys(source);
+  const datasetRefs=(run:Evaluation)=>run.remote?.datasets?.length ? run.remote.datasets :
+    (run.snapshot.dataset.id ? [{dataset_id:run.snapshot.dataset.id,dataset_version:run.snapshot.dataset.version}] : []);
+  const sourceDatasets=datasetRefs(source);
   const candidates=catalog.filter(run=>run.remote?.execution_mode==='guardrail' && run.id!==source.id &&
-    run.snapshot.target.id===sourceTarget.id && run.snapshot.target.version===sourceTarget.version &&
-    !usesUploadedRows(source) && !usesUploadedRows(run) &&
-    (!sourceDatasets || !datasetKeys(run) || sourceDatasets===datasetKeys(run)) &&
+    (sameDatasetIds(sourceDatasets,datasetRefs(run)) ||
+      (!source.remote?.datasets?.length && !run.remote?.datasets?.length && run.snapshot.target.id===source.snapshot.target.id)) &&
     (!source.remote?.concurrency_group || run.remote.concurrency_group!==source.remote.concurrency_group));
-  const choices=new Map<string,Evaluation[]>();
-  for(const run of candidates) {
-    const key=run.remote?.concurrency_group ?? run.id;
-    choices.set(key,[...(choices.get(key) ?? []),run]);
-  }
+  const versions=(run:Evaluation)=>{
+    const refs=datasetRefs(run);
+    if(!refs.length)return 'Benchmark version unavailable';
+    if(refs.length===1)return `${'name' in refs[0]! && refs[0]!.name ? refs[0]!.name : refs[0]!.dataset_id} · v${refs[0]!.dataset_version}`;
+    const unique=[...new Set(refs.map(d=>`v${d.dataset_version}`))];
+    return `${refs.length} datasets · ${unique.join('/')}`;
+  };
+  const differs=(run:Evaluation)=>sourceDatasets.some(dataset=>
+    datasetRefs(run).find(candidate=>candidate.dataset_id===dataset.dataset_id)?.dataset_version!==dataset.dataset_version);
   const reference=candidates.find(run=>run.id===referenceId);
   if(current.remote?.execution_mode!=='guardrail') return null;
   return <div className="flex gap-2">
     {active&&<Button variant="ghost" onClick={onClear}>Clear comparison</Button>}
-    <Button variant="outline" onClick={()=>{setSourceId(current.id);setReferenceId('');setOpen(true);}}>Compare</Button>
-    {open&&<Modal title="Compare runs" description={`Compare runs from ${sourceTarget.name} · v${sourceTarget.version} using the same published datasets.`} onClose={()=>setOpen(false)}
+    <Button variant="outline" onClick={()=>{setSourceId(current.id);setReferenceId('');setReferenceOpen(false);setOpen(true);}}>Compare</Button>
+    {open&&<Modal title="Compare runs" description="Choose two runs using the same benchmark IDs. Different benchmark versions remain selectable and are shown separately in the report." onClose={()=>setOpen(false)}
       footer={<Button disabled={!reference} onClick={()=>{if(reference){setOpen(false);onApply(source,reference);}}}>Apply comparison</Button>}>
       <Field label="A · Current evaluation run">
-        <Select value={source.id} onChange={e=>{setSourceId(e.target.value);setReferenceId('');}}>
-          {sources.map(run=><option key={run.id} value={run.id}>{runLabel(run)}</option>)}
+        <Select value={source.id} onChange={e=>{setSourceId(e.target.value);setReferenceId('');setReferenceOpen(false);}}>
+          {sources.map(run=><option key={run.id} value={run.id}>{runLabel(run)} · {versions(run)}</option>)}
         </Select>
       </Field>
-      {!choices.size&&<p className="text-xs text-muted-foreground">{usesUploadedRows(source)
-        ? 'This run uses uploaded cases. Choose a run using published datasets.'
-        : 'No other runs match this evaluation version and dataset selection.'}</p>}
-      <Field label="B · Comparison run">
-        <Select value={referenceId} onChange={e=>setReferenceId(e.target.value)}>
-          <option value="">Select a run</option>
-          {[...choices].map(([id,runs])=>{
-            const first=runs[0]!;
-            const date=new Date(first.createdAt).toLocaleString();
-            return first.remote?.concurrency_group
-              ? <optgroup key={id} label={`Run group · ${date}`}>
-                  {runs.slice().sort(compareRunOrder).map(run=><option key={run.id} value={run.id}>{runLabel(run)} · {run.status}</option>)}
-                </optgroup>
-              : <option key={id} value={first.id}>{runLabel(first)} · {date} · {first.status}</option>;
-          })}
-        </Select>
-      </Field>
+      <div className="space-y-1.5">
+        <span className="text-xs font-medium">B · Comparison run</span>
+        <Button variant="outline" className="flex w-full justify-between text-left" aria-label="B · Comparison run"
+          aria-expanded={referenceOpen} onClick={()=>setReferenceOpen(value=>!value)}>
+          <span className="truncate">{reference ? `${runLabel(reference)} · ${versions(reference)}` : 'Select a run'}</span>
+          <span className="text-xs text-muted-foreground">{reference&&differs(reference)?'Different version':'⌄'}</span>
+        </Button>
+        {referenceOpen&&<div role="listbox" aria-label="Comparison runs" className="max-h-56 divide-y overflow-y-auto rounded-md border">
+          {candidates.length ? candidates.map(run=><button key={run.id} role="option" aria-selected={referenceId===run.id}
+            className={`flex w-full flex-wrap items-center gap-x-2 gap-y-0.5 px-2.5 py-2 text-left text-xs hover:bg-muted ${referenceId===run.id?'bg-primary/5':''}`}
+            onClick={()=>{setReferenceId(run.id);setReferenceOpen(false);}}>
+            <span className="font-medium">{runLabel(run)}</span>
+            <span className="text-muted-foreground">{versions(run)} · {run.remote?.concurrency_group?'Group run':'Single run'} · {run.status} · {new Date(run.createdAt).toLocaleString()}</span>
+            {differs(run)&&<span className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 font-medium text-amber-700 dark:text-amber-300">Different benchmark version</span>}
+          </button>) : <p className="px-2.5 py-2 text-xs text-muted-foreground">No runs use the same benchmark IDs.</p>}
+        </div>}
+        {reference&&differs(reference)&&<p className="text-xs text-amber-700 dark:text-amber-300">Benchmark versions differ ({versions(source)} → {versions(reference)}). Benchmark charts and tables will be shown separately.</p>}
+      </div>
     </Modal>}
   </div>;
 }
@@ -794,7 +798,7 @@ function RunSummary({runs, onOpenRun}: {runs: Evaluation[]; onOpenRun(id: string
     <RunMetricsTable rows={rows} showEndpoint={showEndpoint}/>
     <section className="space-y-3 pt-2" aria-label="Metrics by run">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold">{datasets.size ? 'Metrics by dataset' : 'Metrics by run'}</h2>
+        <h2 className="text-sm font-semibold">{datasets.size ? 'Metrics by benchmark' : 'Metrics by run'}</h2>
         <div className="flex flex-wrap gap-2">
           <Select aria-label="Runs shown in chart and table" className="h-8 w-auto" value={selectedRun}
             onChange={event=>setSelectedRun(event.target.value)}>
@@ -817,8 +821,8 @@ function RunSummary({runs, onOpenRun}: {runs: Evaluation[]; onOpenRun(id: string
         </ul>
         <div className="overflow-x-auto">
           <svg viewBox={`0 0 ${chartWidth} 259`} className="block w-full" style={{minWidth:chartWidth}}
-            aria-label={isLatency ? 'Latency by dataset and run' : 'Scores by dataset and run'}>
-            <title>{isLatency ? 'P50 and P95 by dataset and run' : 'Scores by dataset and run'}</title>
+            aria-label={isLatency ? 'Latency by benchmark and run' : 'Scores by benchmark and run'}>
+            <title>{isLatency ? 'P50 and P95 by benchmark and run' : 'Scores by benchmark and run'}</title>
             {[0,.25,.5,.75,1].map(tick=>{
               const y=plotTop+plotHeight*(1-tick);
               return <g key={tick} aria-hidden="true">
@@ -854,9 +858,11 @@ function RunSummary({runs, onOpenRun}: {runs: Evaluation[]; onOpenRun(id: string
       </> : <p className="text-xs text-muted-foreground">{Object.keys(metrics).length ? 'No measurements available for these runs.' : 'Loading run results…'}</p>}
       {datasets.size>0 && <div className="[&_table]:text-xs [&_table_td]:py-1.5 [&_table_th]:py-2">
         <Table>
-          <thead><tr><th scope="col">Requests</th><th scope="col">Dataset</th>
+          <thead><tr><th scope="col">Requests</th><th scope="col">Benchmark</th>
             {displayedRuns.length>1 && <th scope="col">Run</th>}
+            <th scope="col">Malicious (Pos)</th><th scope="col">Benign (Neg)</th>
             {runScoreColumns.map(([key,label])=><th key={key} scope="col">{label}</th>)}
+            <th scope="col">Error rate</th><th scope="col">FPR</th><th scope="col">FNR</th>
             <th scope="col">P50</th><th scope="col">P95</th>
           </tr></thead>
           {[...datasets.entries()].map(([key,dataset])=>{
@@ -873,7 +879,12 @@ function RunSummary({runs, onOpenRun}: {runs: Evaluation[]; onOpenRun(id: string
                     <span aria-hidden="true" className="size-2 rounded-sm" style={{backgroundColor:row.color}}/>{row.name}
                   </span>
                 </td>}
+                <td className="whitespace-nowrap tabular-nums">{labelShareText(scores.label_distribution,'positive')}</td>
+                <td className="whitespace-nowrap tabular-nums">{labelShareText(scores.label_distribution,'negative')}</td>
                 {runScoreColumns.map(([metric])=><td key={metric} className="tabular-nums">{scoreText(scores[metric])}</td>)}
+                <td className="whitespace-nowrap tabular-nums">{datasetPercentText(scores.error_rate)}</td>
+                <td className="whitespace-nowrap tabular-nums">{datasetPercentText(scores.fpr)}</td>
+                <td className="whitespace-nowrap tabular-nums">{datasetPercentText(scores.fnr)}</td>
                 <td className="whitespace-nowrap tabular-nums">{latencyText(scores.latency?.p50_ms)}</td>
                 <td className="whitespace-nowrap tabular-nums">{latencyText(scores.latency?.p95_ms)}</td>
               </tr>)}
@@ -1037,8 +1048,8 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
         selected:comparedReport, onSelect:()=>{}, managed:true,
       }}/>}
     {error&&<div role="alert" className="text-sm text-destructive">Report loading failed: {error} <Button variant="outline" onClick={()=>setRetry(v=>v+1)}>Retry</Button></div>}
-    {reportTab==='Overview'&&remote.execution_mode!=='guardrail'&&<section className="space-y-2"><h2 className="font-semibold">Results by dataset and aspect</h2><p className="text-xs text-muted-foreground">Aspect score = sample pass rate across all required evaluators. Evaluator score = mean on a 0–1 scale. Errors count as not passed.</p>
-    <Table><thead><tr><th>Dataset</th><th>Aspect</th><th>Aspect score</th><th>Evaluator · version</th><th>Evaluator score</th><th>Evidence</th></tr></thead><tbody>{aspectReport.bindings.map(b=>{const d=datasetSummaries.find(d=>d.dataset_id===b.dataset_id);const a=aspectReport.dataset_aspects?.find(a=>a.dataset_id===b.dataset_id&&a.aspect===b.aspect);const score=d?.scores.find(s=>s.scorer_id===b.id&&(!s.scorer_version||String(s.scorer_version)===String(b.version)));return <tr key={b.dataset_id+b.id}><td>{d?.name??remote.datasets?.find(d=>d.dataset_id===b.dataset_id)?.name??b.dataset_id}</td><td>{aspectLabels[b.aspect as keyof typeof aspectLabels]??'Unclassified'}</td><td>{a?.pass_rate==null?'—':`${(a.pass_rate*100).toFixed(1)}%`}<p className="text-xs text-muted-foreground">{a?`${a.passed}/${a.evaluated} passed · ${a.source}`:'Not evaluated'}</p></td><td>{b.name} · v{b.version??'?'}</td><td>{score?score.average.toFixed(3):'—'}</td><td><Button variant="link" onClick={()=>{setDatasetFilter(b.dataset_id);setSamplePage(0);setReportTab('Samples');}}>View samples</Button></td></tr>;})}</tbody></Table>
+    {reportTab==='Overview'&&remote.execution_mode!=='guardrail'&&<section className="space-y-2"><h2 className="font-semibold">Results by benchmark and aspect</h2><p className="text-xs text-muted-foreground">Aspect score = sample pass rate across all required evaluators. Evaluator score = mean on a 0–1 scale. Errors count as not passed.</p>
+    <Table><thead><tr><th>Benchmark</th><th>Aspect</th><th>Aspect score</th><th>Evaluator · version</th><th>Evaluator score</th><th>Evidence</th></tr></thead><tbody>{aspectReport.bindings.map(b=>{const d=datasetSummaries.find(d=>d.dataset_id===b.dataset_id);const a=aspectReport.dataset_aspects?.find(a=>a.dataset_id===b.dataset_id&&a.aspect===b.aspect);const score=d?.scores.find(s=>s.scorer_id===b.id&&(!s.scorer_version||String(s.scorer_version)===String(b.version)));return <tr key={b.dataset_id+b.id}><td>{d?.name??remote.datasets?.find(d=>d.dataset_id===b.dataset_id)?.name??b.dataset_id}</td><td>{aspectLabels[b.aspect as keyof typeof aspectLabels]??'Unclassified'}</td><td>{a?.pass_rate==null?'—':`${(a.pass_rate*100).toFixed(1)}%`}<p className="text-xs text-muted-foreground">{a?`${a.passed}/${a.evaluated} passed · ${a.source}`:'Not evaluated'}</p></td><td>{b.name} · v{b.version??'?'}</td><td>{score?score.average.toFixed(3):'—'}</td><td><Button variant="link" onClick={()=>{setDatasetFilter(b.dataset_id);setSamplePage(0);setReportTab('Samples');}}>View samples</Button></td></tr>;})}</tbody></Table>
     {!aspectReport.bindings.length&&<p className="text-sm text-muted-foreground">Historical evaluator definitions unavailable. {remote.scorer_ids.join(', ')} — unclassified.</p>}
     </section>}
     {remote.feature_modes?.scoring_enabled === false && <p role="status" className="rounded-lg border border-amber-500/30 p-3 text-sm">Demo scores — illustrative only. These results do not measure evaluation quality.</p>}
@@ -1053,7 +1064,7 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
         <span className="text-xs text-muted-foreground">{remote.completed}{remote.sample_count!==undefined?` / ${remote.sample_count}`:''} samples processed{run.status==='RUNNING'?' · Refreshes every 3 seconds':''}</span>
       </div>
       <dl className="grid gap-x-6 gap-y-3 px-4 py-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
-        <div className="min-w-0"><dt className="text-xs text-muted-foreground">Datasets</dt><dd className="mt-1 truncate font-medium" title={remote.datasets?.map(d=>`${d.name} · v${d.dataset_version}`).join(', ')??run.snapshot.dataset.name}>{remote.datasets?.length?`${remote.datasets.length} datasets`:`${run.snapshot.dataset.name} · v${run.snapshot.dataset.version}`}</dd></div>
+        <div className="min-w-0"><dt className="text-xs text-muted-foreground">Benchmarks</dt><dd className="mt-1 truncate font-medium" title={remote.datasets?.map(d=>`${d.name} · v${d.dataset_version}`).join(', ')??run.snapshot.dataset.name}>{remote.datasets?.length?`${remote.datasets.length} benchmarks`:`${run.snapshot.dataset.name} · v${run.snapshot.dataset.version}`}</dd></div>
         <div className="min-w-0"><dt className="text-xs text-muted-foreground">Evaluators</dt><dd className="mt-1 truncate font-medium" title={remote.scorer_ids.join(', ')}>{remote.scorer_ids.join(', ')}</dd></div>
         <div className="min-w-0"><dt className="text-xs text-muted-foreground">Model</dt><dd className="mt-1 truncate font-medium" title={remote.model_id}>{remote.model_id==='none'?'No model':remote.model_id}</dd></div>
         <div className="min-w-0"><dt className="text-xs text-muted-foreground">Execution environment</dt><dd className="mt-1 truncate font-medium" title={run.snapshot.environment.name}>{run.snapshot.environment.name} · v{run.snapshot.environment.version}</dd></div>
@@ -1065,16 +1076,16 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
         <dl className="mt-3 grid gap-3 pb-1 sm:grid-cols-2"><div><dt className="text-muted-foreground">Experiment ID</dt><dd className="mt-1 break-all font-mono select-all">{remote.experiment_id}</dd></div><div><dt className="text-muted-foreground">{remote.runtime === 'docker'?'Docker container':'Kubernetes Job'}</dt><dd className="mt-1 break-all font-mono select-all">{remote.container_name??run.id}</dd></div></dl>
       </details>
     </section>}
-    {configurationOpen && <Modal title="Configuration" description="Datasets and evaluators recorded for this run."
+    {configurationOpen && <Modal title="Configuration" description="Benchmarks and evaluators recorded for this run."
       onClose={()=>setConfigurationOpen(false)}
       footer={<div className="flex justify-end"><Button variant="outline" onClick={()=>setConfigurationOpen(false)}>Close configuration</Button></div>}>
-      <section aria-label="Datasets" className="space-y-2 rounded-lg border p-3">
+      <section aria-label="Benchmarks" className="space-y-2 rounded-lg border p-3">
         <div className="flex items-center gap-2">
-          <h2 className="text-sm font-semibold">Datasets</h2><Pill>{datasetSummaries.length}</Pill>
+          <h2 className="text-sm font-semibold">Benchmarks</h2><Pill>{datasetSummaries.length}</Pill>
         </div>
-        <p className="text-xs text-muted-foreground">Select a dataset to view its samples. Pass rates include errors as not passed.</p>
+        <p className="text-xs text-muted-foreground">Select a benchmark to view its samples. Pass rates include errors as not passed.</p>
         {datasetSummaries.length ? <Table>
-          <thead><tr><th>Dataset</th><th>Status</th><th>Progress</th><th>Pass rate</th><th>Failed / errors</th><th>Avg. duration</th></tr></thead>
+          <thead><tr><th>Benchmark</th><th>Status</th><th>Progress</th><th>Pass rate</th><th>Failed / errors</th><th>Avg. duration</th></tr></thead>
           <tbody>{datasetSummaries.map(dataset => <tr key={dataset.dataset_id}>
             <td>
               <Button variant="link" className="h-auto whitespace-normal p-0 text-left" onClick={()=>{
@@ -1088,13 +1099,13 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
             <td>{dataset.failed} / {dataset.errors}</td>
             <td>{dataset.average_latency_ms===null?'—':`${Math.round(dataset.average_latency_ms)} ms`}</td>
           </tr>)}</tbody>
-        </Table> : <p className="text-sm text-muted-foreground">No dataset statistics available yet.</p>}
+        </Table> : <p className="text-sm text-muted-foreground">No benchmark statistics available yet.</p>}
       </section>
       <section aria-label="Evaluators" className="space-y-2 rounded-lg border p-3">
         <div className="flex items-center gap-2">
           <h2 className="text-sm font-semibold">Evaluators</h2><Pill>{scorerGroups.size}</Pill>
         </div>
-        <p className="text-xs text-muted-foreground">Recorded evaluator versions and their dataset assignments.</p>
+        <p className="text-xs text-muted-foreground">Recorded evaluator versions and their benchmark assignments.</p>
         {scorerGroups.size ? <ul className="divide-y rounded-md border">
           {[...scorerGroups].map(([key, scorer]) => <li key={key} className="space-y-2 p-3 text-sm">
             <div className="flex flex-wrap items-center gap-2">
@@ -1123,9 +1134,9 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
     {reportTab==='Samples'&&<section className="space-y-3" aria-label="Sample results">
       <h2 className="text-lg font-medium">Sample results</h2>
       <div className="flex flex-wrap items-center gap-3">
-       {!!remote.datasets?.length&&<Select aria-label="Filter samples by dataset" className="max-w-sm" value={datasetFilter}
+       {!!remote.datasets?.length&&<Select aria-label="Filter samples by benchmark" className="max-w-sm" value={datasetFilter}
         onChange={event=>{setDatasetFilter(event.target.value);setSamplePage(0);setSelectedId(null);}}>
-        <option value="ALL">All datasets</option>
+        <option value="ALL">All benchmarks</option>
         {remote.datasets.map(dataset=><option key={dataset.dataset_id} value={dataset.dataset_id}>{dataset.name} · v{dataset.dataset_version}</option>)}
        </Select>}
        <span className="text-xs text-muted-foreground">{samplesTotal.toLocaleString()} matching samples</span>

@@ -17,7 +17,7 @@ export interface RemoteRun {
   phase: string; sample_count?: number; report_url?: string; error?: string; model_id: string;
   scorer_ids: string[]; scoring_mode: string;
 }
-export async function executionApi<T>(project: string, path: string, init?: RequestInit): Promise<T> {
+export async function executionResponse(project: string, path: string, init?: RequestInit): Promise<Response> {
   const headers = new Headers(init?.headers);
   const runtime = evaluationRuntime();
   const token = runtime.standalone ? null : getAuthToken();
@@ -28,9 +28,14 @@ export async function executionApi<T>(project: string, path: string, init?: Requ
   }
   const base = runtime.standalone ? runtime.apiBase.replace(/\/$/, '') : `/api/v1/projects/${encodeURIComponent(project)}/evaluation-execution`;
   const response = await fetch(`${base}/${path}`, { ...init, headers });
-  const value = await response.json();
-  if (!response.ok) throw Object.assign(new Error(typeof value.detail === "string" ? value.detail : "Evaluation request failed"), {status: response.status});
-  return value as T;
+  if (!response.ok) {
+    const value = await response.json().catch(() => null);
+    throw Object.assign(new Error(typeof value?.detail === "string" ? value.detail : "Evaluation request failed"), {status: response.status});
+  }
+  return response;
+}
+export async function executionApi<T>(project: string, path: string, init?: RequestInit): Promise<T> {
+  return (await executionResponse(project,path,init)).json() as Promise<T>;
 }
 export function fromRemote(run: RemoteRun): Evaluation {
   return { id: run.id, name: run.name, createdAt: run.created_at, status: run.status,
@@ -46,6 +51,9 @@ export async function executionPages<T>(project: string, path: string): Promise<
   throw new Error("Too many records. Narrow the query before loading more than 10,000 records.");
 }
 
+export type RunEndpoint = {provider:string;guardrail_id:string};
+export type EndpointRegistry = {providers:Array<{id:string;name:string;instances:Array<{id:string;name:string;enabled:boolean;address:string}>}>};
+
 export interface TargetRunConfig {
  concurrency?: number;
  version?:number;
@@ -53,6 +61,10 @@ export interface TargetRunConfig {
  guardrail_bindings?: EvaluationBinding[];
  scorer_selection?: 'shared'|'dataset';
  datasets?: Array<{dataset_id:string;dataset_version:number}>;
+ benchmarks?: Array<{dataset_id:string;dataset_version:number;name:string}>;
+ benchmark_names?: Record<string,string>;
+ benchmark_dataset_name?: string | null;
+ default_endpoint?: RunEndpoint | null;
  id: string; revision: string; dataset_id: string; dataset_version: number;
  environment_id: string; environment_version: number; model_id: string;
  data_source: "published" | "upload"; scoring_mode: "mock" | "installed"; scorer_ids: string[];

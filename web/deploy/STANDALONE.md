@@ -1,5 +1,8 @@
 # 精简评测工作台（当前默认部署）
 
+首次在 macOS 或 Linux 搭建本地 Kubernetes 时，请使用 [本地 Kind 快速启动](LOCAL_KIND.md)。
+下文保留已有 Docker Desktop Kubernetes 部署的手动步骤。
+
 本页为 **Kubernetes** 步骤；只有 Docker 的机器请看 [Docker Compose](docker-compose/README.md)。
 当前前后端应用标签分别为 `evaluation-ui:deploy-v2`、`evaluation-worker:deploy-v2`。
 K8s 普通配置用 ConfigMap，凭据集中在 evaluation-credentials Secret。

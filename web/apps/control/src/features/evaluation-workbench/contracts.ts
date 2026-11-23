@@ -88,7 +88,21 @@ export interface Scorer {
   draft: ScorerConfig;
   versions: ScorerVersion[];
 }
+export interface EvaluationDataset {
+  id: string;
+  evaluation_id?: string;
+  revision?: string;
+  name: string;
+  benchmarks: Array<{
+    benchmark_id: string;
+    benchmark_version: number;
+    tab_name: string | null;
+    evaluator: Omit<import("./remote").EvaluationBinding, "dataset_id" | "dataset_version"> | null;
+  }>;
+}
+
 export interface Target {
+  evaluation_dataset?: EvaluationDataset;
   evaluation_config?: import("./remote").TargetRunConfig;
   guardrail_id?: string | null;
   revision?: string;

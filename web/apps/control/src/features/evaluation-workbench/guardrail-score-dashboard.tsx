@@ -12,6 +12,9 @@ export interface Scores{TP:number;FP:number;TN:number;FN:number;precision:number
 export interface DatasetScores extends Scores{dataset_id:string;dataset_version:number;name:string;input_source?:'published'|'upload';label_distribution?:{positive:number;negative:number;total:number}|null}
 export interface GuardrailSummary{evaluation_config?:{id:string;version:number};overall?:Scores;dataset_results?:DatasetScores[];status?:string;guardrail?:{type:string;provider:string;id:string;name:string;registry_revision?:string}}
 export const scoreText=(v:number|null|undefined)=>v==null?'N/A':`${(v*100).toFixed(1)}%`;
+export const datasetPercentText=(value:number|null|undefined)=>value==null?'-':`${(value*100).toFixed(1)}%`;
+export const labelShareText=(value:DatasetScores['label_distribution'],kind:'positive'|'negative')=>
+ value?.total ? `${datasetPercentText(value[kind]/value.total)} · ${value[kind]}/${value.total}` : '-';
 const ms=(v:number|null)=>v==null?'N/A':`${v.toFixed(1)} ms`;
 type ReportRole = 'Current' | 'Selected';
 type ChartDataset = DatasetScores & {reportRole?: ReportRole};
@@ -40,7 +43,7 @@ function VerticalScoreBars({datasets,selected,reportRole}:{datasets:ChartDataset
   {paired&&<div aria-label="Chart legend" className="flex flex-wrap gap-x-5 gap-y-1 pb-1">
    <ComparisonKey role="Current"/><ComparisonKey role="Selected"/>
   </div>}
-  <svg role="img" aria-label="Dataset score comparison" viewBox={`0 0 ${width} ${height}`} className="w-full" style={{maxHeight:280}}>
+  <svg role="img" aria-label="Benchmark score comparison" viewBox={`0 0 ${width} ${height}`} className="w-full" style={{maxHeight:280}}>
    <title>{paired?'Scores grouped by metric, with two bars per dataset':'Scores grouped by metric'}</title>
    {(paired||reportRole==='Selected')&&<defs>
     <pattern id={patternId} patternUnits="userSpaceOnUse" width="5" height="5" patternTransform="rotate(45)">
@@ -90,6 +93,10 @@ export function datasetsMatch(current:DatasetScores[],selected:DatasetScores[]){
  const keys=(rows:DatasetScores[])=>rows.map(d=>`${d.dataset_id}:${d.dataset_version}`).sort();
  return current.length===selected.length&&JSON.stringify(keys(current))===JSON.stringify(keys(selected));
 }
+export function sameDatasetIds(current:Pick<DatasetScores,'dataset_id'>[],selected:Pick<DatasetScores,'dataset_id'>[]){
+ const ids=(rows:Pick<DatasetScores,'dataset_id'>[])=>rows.map(d=>d.dataset_id).sort();
+ return current.length>0&&current.length===selected.length&&JSON.stringify(ids(current))===JSON.stringify(ids(selected));
+}
 function LatencyValue({current,reference}:{current:number|null;reference:number|null|undefined}){
  const delta=current==null||reference==null?null:Number((current-reference).toFixed(1));
  return <>
@@ -106,20 +113,17 @@ function LatencyValue({current,reference}:{current:number|null;reference:number|
 function DatasetScoreTable({rows,baselineRows=[],running=false}:{
  rows:DatasetScores[];baselineRows?:DatasetScores[];running?:boolean;
 }){
- const percent=(value:number|null|undefined)=>value==null?'-':`${(value*100).toFixed(1)}%`;
- const distribution=(value:DatasetScores['label_distribution'],kind:'positive'|'negative')=>
-  value?.total ? `${percent(value[kind]/value.total)} · ${value[kind]}/${value.total}` : '-';
  const valueWithBaseline=(value:string,reference:string|undefined)=>
   <><span>{value}</span>{reference!==undefined&&<div className="mt-0.5 text-[10px] text-muted-foreground">B · {reference}</div>}</>;
  return <div className="[&_table]:text-xs [&_table_td]:px-2.5 [&_table_td]:py-1.5 [&_table_th]:px-2.5 [&_table_th]:py-1.5">
   <Table>
    <thead><tr>
     <th scope="col" title="Guardrail HTTP requests, including failed calls">Requests</th>
-    <th scope="col">Dataset</th>
-    <th scope="col" title="Share of dataset labels classified as positive">Malicious (Pos)</th>
-    <th scope="col" title="Share of dataset labels classified as negative">Benign (Neg)</th>
+    <th scope="col">Benchmark</th>
+    <th scope="col" title="Share of benchmark labels classified as positive">Malicious (Pos)</th>
+    <th scope="col" title="Share of benchmark labels classified as negative">Benign (Neg)</th>
     {metrics.map(m=><th key={m} scope="col">{labels[m]}</th>)}
-    <th scope="col" title="(Timeout + rate-limit + other errors) / total dataset cases">Error rate</th>
+    <th scope="col" title="(Timeout + rate-limit + other errors) / total benchmark cases">Error rate</th>
     <th scope="col" title="FP / (TN + FP)">FPR</th>
     <th scope="col" title="FN / (TP + FN)">FNR</th>
     <th scope="col" title="Guardrail HTTP latency includes failed calls and excludes scoring">P50</th>
@@ -136,7 +140,7 @@ function DatasetScoreTable({rows,baselineRows=[],running=false}:{
       {d.input_source==='upload'&&<span className="ml-1 text-muted-foreground">· Uploaded</span>}
      </td>
      {(['positive','negative'] as const).map(kind=><td key={kind} className="whitespace-nowrap">{valueWithBaseline(
-      distribution(d.label_distribution,kind),baseline?distribution(baseline.label_distribution,kind):undefined)}</td>)}
+      labelShareText(d.label_distribution,kind),baseline?labelShareText(baseline.label_distribution,kind):undefined)}</td>)}
      {metrics.map(m=><td key={m}><span>{scoreText(d[m])}</span>{baseline&&
       <div className="mt-0.5 flex items-center gap-1.5">
        <span className="text-[10px] text-muted-foreground">B · {scoreText(baseline[m])}</span>
@@ -144,7 +148,7 @@ function DatasetScoreTable({rows,baselineRows=[],running=false}:{
       </div>}
      </td>)}
      {(['error_rate','fpr','fnr'] as const).map(key=><td key={key} className="whitespace-nowrap">{valueWithBaseline(
-      percent(d[key]),baseline?percent(baseline[key]):undefined)}</td>)}
+      datasetPercentText(d[key]),baseline?datasetPercentText(baseline[key]):undefined)}</td>)}
      {(['p50_ms','p95_ms'] as const).map(key=><td key={key} className="whitespace-nowrap">
       <LatencyValue current={d.latency[key]} reference={baseline?.latency[key]}/>
      </td>)}
@@ -262,11 +266,7 @@ export function GuardrailScoreDashboard({report,evaluationId,running=report.stat
  if(!report.overall)return null;
  const total=report.overall,rows=report.dataset_results??[],identity=report.guardrail;
  const referenceRows=loadedComparison?.dataset_results??[];
- const incompatible=!!(groupComparison?.managed && loadedComparison && (
-  !report.evaluation_config || report.evaluation_config.id!==loadedComparison.evaluation_config?.id ||
-  report.evaluation_config.version!==loadedComparison.evaluation_config?.version ||
-  !rows.length || !datasetsMatch(rows,referenceRows)
- ));
+ const incompatible=!!(groupComparison?.managed && loadedComparison && !sameDatasetIds(rows,referenceRows));
  const comparison=incompatible ? null : loadedComparison;
  const baselineRows=comparison?.dataset_results??[];
  const matched=!!comparison&&datasetsMatch(rows,baselineRows);
@@ -315,7 +315,7 @@ export function GuardrailScoreDashboard({report,evaluationId,running=report.stat
   </div>
   {loading&&<p role="status" className="text-xs text-muted-foreground">Loading comparison…</p>}
   <ErrorText message={error}/>
-  {incompatible&&<p role="status" className="text-xs text-muted-foreground">Comparison requires the same evaluation version and the same published dataset versions. Choose another report.</p>}
+  {incompatible&&<p role="status" className="text-xs text-muted-foreground">Comparison requires the same benchmark IDs. Choose another report.</p>}
   <RunMetricsTable reference={comparison?.overall} rows={summaryRuns.map(({role,scores,endpoint,experimentId,reportId})=>({
    id:reportId,
    label:other ? <ComparisonKey role={role}/> : 'Current report',
@@ -339,16 +339,16 @@ export function GuardrailScoreDashboard({report,evaluationId,running=report.stat
    </details>
   </div>
  </section>
- <section aria-label="Dataset scores" className="space-y-3"><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-sm font-semibold">Scores by dataset</h2><div className="flex gap-2"><Select aria-label="Dataset score display" value={mode} onChange={e=>setMode(e.target.value)}><option value="grouped">Grouped columns · all scores</option><option value="metric">Compare one score</option><option value="table">Table</option></Select>{mode==='metric'&&<Select aria-label="Score metric" value={metric} onChange={e=>setMetric(e.target.value as Metric)}>{metrics.map(m=><option key={m} value={m}>{labels[m]}</option>)}</Select>}</div></div>
- {mode!=='table'&&(comparison&&!matched?<div className="space-y-3" aria-label="Separate dataset charts">
-  <p className="text-xs text-muted-foreground">Reports use different dataset versions or uploaded rows, so dataset scores are shown separately.</p>
+ <section aria-label="Benchmark scores" className="space-y-3"><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-sm font-semibold">Scores by benchmark</h2><div className="flex gap-2"><Select aria-label="Benchmark score display" value={mode} onChange={e=>setMode(e.target.value)}><option value="grouped">Grouped columns · all scores</option><option value="metric">Compare one score</option><option value="table">Table</option></Select>{mode==='metric'&&<Select aria-label="Score metric" value={metric} onChange={e=>setMetric(e.target.value as Metric)}>{metrics.map(m=><option key={m} value={m}>{labels[m]}</option>)}</Select>}</div></div>
+ {mode!=='table'&&(comparison&&!matched?<div className="space-y-3" aria-label="Separate benchmark charts">
+  <p className="text-xs text-muted-foreground">Reports use different benchmark versions or uploaded rows, so benchmark scores are shown separately.</p>
   <div><ComparisonKey role="Current"/><VerticalScoreBars datasets={rows} selected={selectedMetrics} reportRole="Current"/></div>
   <div><ComparisonKey role="Selected"/>{baselineRows.length?<VerticalScoreBars datasets={baselineRows} selected={selectedMetrics} reportRole="Selected"/>:
-   <p className="text-xs text-muted-foreground">Dataset scores unavailable.</p>}</div>
+   <p className="text-xs text-muted-foreground">Benchmark scores unavailable.</p>}</div>
  </div>:<VerticalScoreBars datasets={chartRows} selected={selectedMetrics}/>)}
  <DatasetScoreTable rows={rows} baselineRows={matched?baselineRows:[]} running={running}/></section>
- {comparison&&!matched&&<section className="space-y-2" aria-label="Selected dataset scores">
-  <h3 className="text-xs font-medium">B · Compared report dataset scores</h3>
+ {comparison&&!matched&&<section className="space-y-2" aria-label="Selected benchmark scores">
+  <h3 className="text-xs font-medium">B · Compared report benchmark scores</h3>
   <DatasetScoreTable rows={baselineRows} running={comparison.status==='RUNNING'}/>
  </section>}
 

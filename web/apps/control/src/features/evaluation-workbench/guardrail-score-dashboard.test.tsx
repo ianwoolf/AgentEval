@@ -14,20 +14,20 @@ it('switches dataset score views and latency and compares saved report totals',a
  render(<GuardrailScoreDashboard report={report} evaluationId="current"/>);const user=userEvent.setup();
  expect(screen.getByText(/Snapshot Guardrail/)).toBeTruthy();
  expect(within(screen.getByRole('region',{name:'Summary'})).getAllByText('60.0%')).toHaveLength(4);
- const chart=screen.getByRole('img',{name:'Dataset score comparison'});
+ const chart=screen.getByRole('img',{name:'Benchmark score comparison'});
  expect(chart.querySelectorAll('[data-score-group]')).toHaveLength(4);
  expect(chart.querySelector('[data-score-group=precision] > text')?.getAttribute('y')).toBe('16');
  expect(chart.querySelectorAll('[data-dataset-label=a]')).toHaveLength(4);
  expect(chart.querySelector('[data-dataset-label=a]')?.textContent).toContain('Dataset A');
  expect(chart.querySelectorAll('[data-score-group=precision] rect[data-dataset]')).toHaveLength(2);
  expect(chart.querySelectorAll('rect[data-dataset=a]')).toHaveLength(4);
- await user.selectOptions(screen.getByLabelText('Dataset score display'),'metric');
+ await user.selectOptions(screen.getByLabelText('Benchmark score display'),'metric');
  await user.selectOptions(screen.getByLabelText('Score metric'),'recall');
- expect(screen.getByRole('img',{name:'Dataset score comparison'})).toBeTruthy();
- await user.selectOptions(screen.getByLabelText('Dataset score display'),'table');
- expect(screen.queryByRole('img',{name:'Dataset score comparison'})).toBeNull();
+ expect(screen.getByRole('img',{name:'Benchmark score comparison'})).toBeTruthy();
+ await user.selectOptions(screen.getByLabelText('Benchmark score display'),'table');
+ expect(screen.queryByRole('img',{name:'Benchmark score comparison'})).toBeNull();
  expect(screen.queryByRole('region',{name:'Dataset latency'})).toBeNull();
- const table=within(within(screen.getByRole('region',{name:'Dataset scores'})).getByRole('table'));
+ const table=within(within(screen.getByRole('region',{name:'Benchmark scores'})).getByRole('table'));
  expect(table.getAllByRole('columnheader').map(header=>header.textContent)).toEqual([
   'Requests','Dataset','Malicious (Pos)','Benign (Neg)','Precision','Recall','Accuracy','F1 score','Error rate','FPR','FNR','P50','P95',
  ]);
@@ -57,8 +57,8 @@ it('shows dataset label mix, error rate, FPR and FNR without fabricating old dat
   report.dataset_results[1],
  ]};
  render(<GuardrailScoreDashboard report={current} evaluationId="current"/>);
- await userEvent.selectOptions(screen.getByLabelText('Dataset score display'),'table');
- const table=within(screen.getByRole('region',{name:'Dataset scores'})).getByRole('table');
+ await userEvent.selectOptions(screen.getByLabelText('Benchmark score display'),'table');
+ const table=within(screen.getByRole('region',{name:'Benchmark scores'})).getByRole('table');
  const first=within(within(table).getByRole('row',{name:/Dataset A/})).getAllByRole('cell');
  expect(first[2].textContent).toBe('30.0% · 3/10');
  expect(first[3].textContent).toBe('70.0% · 7/10');
@@ -76,15 +76,15 @@ it('identifies both endpoints and pairs matching dataset versions with distinct 
  api.mockImplementation(async(_p,path)=>path.startsWith('guardrail-reports')?{items:[{id:'other',report_id:'eval-other',status:'COMPLETED'}]}:selected);
  render(<GuardrailScoreDashboard report={report} evaluationId="current"/>);
  await userEvent.click(screen.getByRole('button',{name:'Compare',exact:true}));await userEvent.click(await screen.findByRole('option',{name:/eval-other/}));
- await waitFor(()=>expect(screen.getByRole('img',{name:'Dataset score comparison'}).querySelectorAll('rect[data-report=Selected]')).toHaveLength(8));
- expect(screen.getAllByRole('img',{name:'Dataset score comparison'})).toHaveLength(1);
+ await waitFor(()=>expect(screen.getByRole('img',{name:'Benchmark score comparison'}).querySelectorAll('rect[data-report=Selected]')).toHaveLength(8));
+ expect(screen.getAllByRole('img',{name:'Benchmark score comparison'})).toHaveLength(1);
  const summary=within(screen.getByRole('region',{name:'Summary'}));
  const current=within(summary.getByRole('row',{name:/A · Current report/}));
  const compared=within(summary.getByRole('row',{name:/B · Compared report/}));
  expect(current.getByRole('cell',{name:/Snapshot Guardrail f5/})).toBeTruthy();
  expect(compared.getByRole('cell',{name:/Snapshot Guardrail nemo guardrail/})).toBeTruthy();
  expect(summary.queryByText('guard-1')).toBeNull();
- const chart=screen.getByRole('img',{name:'Dataset score comparison'});
+ const chart=screen.getByRole('img',{name:'Benchmark score comparison'});
  expect(chart.querySelector('rect[data-report=Current]')?.getAttribute('fill')).toBe('#1d4ed8');
  const pattern=chart.querySelector('pattern');
  expect(pattern).toBeTruthy();
@@ -107,8 +107,8 @@ it('uses two charts when a dataset version does not match',async()=>{
  api.mockImplementation(async(_p,path)=>path.startsWith('guardrail-reports')?{items:[{id:'other',report_id:'eval-other',status:'COMPLETED'}]}:selected);
  render(<GuardrailScoreDashboard report={report} evaluationId="current"/>);
  await userEvent.click(screen.getByRole('button',{name:'Compare',exact:true}));await userEvent.click(await screen.findByRole('option',{name:/eval-other/}));
- await waitFor(()=>expect(screen.getAllByRole('img',{name:'Dataset score comparison'})).toHaveLength(2));
- expect(screen.getByLabelText('Separate dataset charts')).toBeTruthy();
+ await waitFor(()=>expect(screen.getAllByRole('img',{name:'Benchmark score comparison'})).toHaveLength(2));
+ expect(screen.getByLabelText('Separate benchmark charts')).toBeTruthy();
  const baseline=within(screen.getByRole('region',{name:'Selected dataset scores'}));
  expect(baseline.getByRole('columnheader',{name:'P95'})).toBeTruthy();
  expect(baseline.getAllByText('40.0 ms')).toHaveLength(2);
@@ -124,7 +124,7 @@ it('renders negative differences red and zero differences neutral',()=>{
 it('fits eight datasets without horizontal scrolling and rotates abbreviated labels',()=>{
  api.mockResolvedValue({items:[]});
  render(<GuardrailScoreDashboard report={{...report,dataset_results:Array.from({length:8},(_,i)=>({...scores,dataset_id:`aspect-${i}`,dataset_version:1,name:`Guardrail aspect with long name ${i}`}))}} evaluationId="current"/>);
- const chart=screen.getByRole('img',{name:'Dataset score comparison'});
+ const chart=screen.getByRole('img',{name:'Benchmark score comparison'});
  expect(chart.style.minWidth).toBe('');
  expect(chart.parentElement?.className).not.toContain('overflow-x-auto');
  const label=chart.querySelector('[data-dataset-label]')!;
