@@ -1,3 +1,4 @@
+.DS_Store
 .venv/
 .idea/
 __pycache__/
@@ -33,3 +34,4 @@ web/.env
 /.codex-ppt/
 /output/.build/
 .test
+

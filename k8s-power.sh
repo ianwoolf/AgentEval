@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   echo 'Usage: bash k8s-power.sh stop|start' >&2
-  echo 'Stops or starts the Kind cluster in the current kubectl context.' >&2
+  echo 'Stops or starts Kind nodes, or namespace workloads on OrbStack/Docker Desktop.' >&2
   echo 'Replica counts are saved for the evaluation namespace by default. Override with KUBE_CONTEXT or KUBE_NAMESPACE.' >&2
   echo 'The UI is forwarded to 127.0.0.1:18082. Override with KUBE_UI_PORT.' >&2
   exit 2
@@ -11,7 +11,7 @@ usage() {
 [[ $# -eq 1 ]] || usage
 case "$1" in stop|start) action=$1 ;; *) usage ;; esac
 
-for command in kubectl docker flock curl nohup; do
+for command in kubectl docker curl nohup; do
   command -v "$command" >/dev/null || { echo "Missing command: $command" >&2; exit 1; }
 done
 
@@ -23,14 +23,25 @@ ui_port=${KUBE_UI_PORT:-18082}
 ui_port=$((10#$ui_port))
 (( ui_port >= 1 && ui_port <= 65535 )) || usage
 kube() { kubectl --context "$context" -n "$namespace" "$@"; }
-[[ "$context" =~ ^kind-([a-z0-9][a-z0-9-]*)$ ]] ||
-  { echo "Only Docker-backed Kind contexts are supported: $context" >&2; exit 1; }
-cluster=${BASH_REMATCH[1]}
-
+managed=0
+if [[ "$context" =~ ^kind-([a-z0-9][a-z0-9-]*)$ ]]; then
+  cluster=${BASH_REMATCH[1]}
+elif [[ "$context" == orbstack || "$context" == docker-desktop ]]; then
+  managed=1
+  cluster=$context
+else
+  echo "Unsupported context: $context (use kind-*, orbstack, or docker-desktop)." >&2
+  exit 1
+fi
 state_dir="$root/data/local-deploy/workload-power"
 mkdir -p "$state_dir"
-exec 9>"$state_dir/$cluster.lock"
-flock -n 9 || { echo "Another stop/start is running for $context/$namespace." >&2; exit 1; }
+lock_dir="$state_dir/$context.lockdir"
+mkdir "$lock_dir" 2>/dev/null || { echo "Another operation holds $lock_dir. If interrupted, verify no operation is running before removing it." >&2; exit 1; }
+snapshot=
+cleanup() { [[ -z "$snapshot" ]] || rm -f -- "$snapshot"; rmdir "$lock_dir" 2>/dev/null || true; }
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 forward_args=(--context "$context" -n "$namespace" port-forward service/evaluation-ui "$ui_port:8080" --address 127.0.0.1)
 forward_prefix="$state_dir/$cluster-$namespace-ui-$ui_port"
@@ -39,17 +50,14 @@ forward_log="$forward_prefix.log"
 ui_url="http://127.0.0.1:$ui_port"
 
 read_forward_pid() {
-  local index
-  local -a argv
+  local actual expected
   [[ -f "$forward_pid" ]] || return 1
   read -r pid <"$forward_pid" || return 1
-  [[ "$pid" =~ ^[1-9][0-9]*$ && -r "/proc/$pid/cmdline" ]] || return 1
-  mapfile -d '' -t argv <"/proc/$pid/cmdline" || return 1
-  (( ${#argv[@]} == ${#forward_args[@]} + 1 )) || return 1
-  [[ "${argv[0]##*/}" == kubectl ]] || return 1
-  for index in "${!forward_args[@]}"; do
-    [[ "${argv[index+1]}" == "${forward_args[index]}" ]] || return 1
-  done
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+  actual=$(ps -p "$pid" -o command= 2>/dev/null) || return 1
+  expected="kubectl ${forward_args[*]}"
+  [[ "$actual" == "$expected" || "$actual" == */"$expected" ]]
+
 }
 
 stop_ui_forward() {
@@ -94,12 +102,13 @@ start_ui_forward() {
   echo "UI available at $ui_url/"
 }
 
+if (( ! managed )); then
 node_list=$(docker ps -a --filter "label=io.x-k8s.kind.cluster=$cluster" --format '{{.Names}}')
 if [[ -z "$node_list" ]]; then
   echo "No Docker node containers found for Kind cluster $cluster." >&2
   exit 1
 fi
-mapfile -t nodes <<<"$node_list"
+nodes=(); while IFS= read -r node; do nodes+=("$node"); done <<<"$node_list"
 running_list=$(docker ps --filter "label=io.x-k8s.kind.cluster=$cluster" --format '{{.Names}}')
 
 if [[ "$action" == start ]]; then
@@ -120,19 +129,20 @@ elif [[ -z "$running_list" ]]; then
   exit 0
 fi
 
+fi
+
 namespace_uid=$(kube get namespace "$namespace" -o jsonpath='{.metadata.uid}')
 [[ "$namespace_uid" =~ ^[0-9a-fA-F-]+$ ]] || { echo 'Could not identify the namespace.' >&2; exit 1; }
 state="$state_dir/$namespace_uid.tsv"
 
 if [[ "$action" == stop && ! -f "$state" ]]; then
   snapshot=$(mktemp "$state_dir/snapshot.XXXXXX")
-  trap 'rm -f -- "$snapshot"' EXIT
   if ! kube get deployments,statefulsets \
     -o go-template='{{range .items}}{{.kind}}/{{.metadata.name}}{{"\t"}}{{.metadata.uid}}{{"\t"}}{{.spec.replicas}}{{"\n"}}{{end}}' >"$snapshot"; then
     exit 1
   fi
   mv -- "$snapshot" "$state"
-  trap - EXIT
+  snapshot=
 fi
 
 if [[ ! -f "$state" ]]; then
@@ -174,7 +184,7 @@ for kind in "${kinds[@]}"; do
     fi
   done <"$state"
   if [[ "$action" == stop ]]; then
-    for resource in "${scaled[@]}"; do
+    for resource in ${scaled[@]+"${scaled[@]}"}; do
       kube rollout status "$resource" --timeout=180s || failed=1
     done
     # Leave the datastore online when an application could not stop cleanly.
@@ -192,7 +202,9 @@ if [[ "$action" == start ]]; then
   start_ui_forward
 else
   stop_ui_forward
-  mapfile -t running_nodes <<<"$running_list"
-  docker stop --time 30 "${running_nodes[@]}"
-  echo 'Kind nodes stopped. Run start to restore the cluster and its replica counts.'
+  running_list=${running_list:-}
+  running_nodes=(); while IFS= read -r node; do running_nodes+=("$node"); done <<<"$running_list"
+  if (( ! managed )); then docker stop --time 30 "${running_nodes[@]}"; fi
+  echo 'Workloads stopped. Run start to restore saved replica counts.'
+  if (( managed )); then echo 'The managed Kubernetes runtime stays running; only this namespace is scaled down.'; fi
 fi
