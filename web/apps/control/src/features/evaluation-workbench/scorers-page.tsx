@@ -35,6 +35,7 @@ const scorerTypeLabels = {
   CODE: "Python script (Git)",
   LLM_JUDGE: "LLM judge",
   RULE: "Rule",
+  DECISION: "Decision model (mock)",
 };
 
 export function ScorersPage() {
@@ -135,11 +136,7 @@ export function ScorersPage() {
                 </div>
               </td>
               <td><Pill>{s.draft.criteria?aspectLabels[s.draft.criteria.aspect]:"Unspecified"}</Pill></td>              <td>
-                {s.draft.kind === "LLM_JUDGE"
-                  ? "LLM judge"
-                  : s.draft.kind === "CODE"
-                    ? "Git script"
-                    : "Rule"}
+                {scorerTypeLabels[s.draft.kind]}
               </td>
               <td>
                 {s.versions.length ? `v${s.versions.at(-1)!.version}` : "Draft"}
@@ -228,7 +225,7 @@ function ScorerEditor({
   const save = async (publish: boolean) => {
     setSaving(true);
     try {
-      if(!executionValid) throw new Error("Fix the rule value before saving.");
+      if(!executionValid) throw new Error("Fix the execution configuration before saving.");
       if (!d.name.trim()) throw new Error("Name is required.");
       if (!Number.isFinite(d.threshold) || d.threshold < 0 || d.threshold > 1)
         throw new Error("Threshold must be between 0 and 1.");
@@ -281,7 +278,23 @@ function ScorerEditor({
             />
           </Field>
           <Field label="Evaluator type">
-            <Input readOnly className="bg-muted/40" value={scorerTypeLabels[d.kind]} />
+            {scorer.versions.length ? (
+              <Input readOnly className="bg-muted/40" value={scorerTypeLabels[d.kind]} />
+            ) : (
+              <Select value={d.kind} disabled={readonly} onChange={event=>{
+                const kind = event.target.value as typeof d.kind;
+                setExecutionValid(true);
+                setScorer(current => {
+                  const draft = { ...current.draft, kind, execution: defaultExecution(kind) };
+                  delete draft.repoUrl;
+                  delete draft.scriptPath;
+                  return { ...current, draft: kind === "CODE" ? { ...draft, ...pythonScriptSource } : draft };
+                });
+                setTestResult(null);
+              }}>
+                {Object.entries(scorerTypeLabels).map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
+              </Select>
+            )}
           </Field>
           <div className="sm:col-span-2">
             <Field label="Description">
@@ -345,7 +358,7 @@ function ScorerEditor({
           </Field>
         </div>
       )}
-      {tab === "Execution" && <ExecutionEditor config={d} disabled={readonly} onValidityChange={setExecutionValid} onChange={execution=>patch({execution})}/>}
+      {tab === "Execution" && <ExecutionEditor key={d.kind} config={d} disabled={readonly} onValidityChange={setExecutionValid} onChange={execution=>patch({execution})}/>}
       {tab === "Test" && (
         <div className="space-y-4">
           <p className="rounded-md border border-amber-500/25 bg-amber-500/5 p-3 text-sm">

@@ -69,7 +69,7 @@ export interface ScorerConfig {
   criteria?: import("./criteria").EvaluationCriteria;
   name: string;
   description: string;
-  kind: "LLM_JUDGE" | "CODE" | "RULE";
+  kind: "LLM_JUDGE" | "CODE" | "RULE" | "DECISION";
   definition: string;
   repoUrl?: string;
   scriptPath?: string;
@@ -109,10 +109,18 @@ export interface Target {
   id: string;
   provider?: string;
   name: string;
-  kind: "PROMPT" | "GUARDRAIL";
+  kind: "PROMPT" | "GUARDRAIL" | "AGENT";
+  protocol?: "http" | "hermes" | "a2a" | null;
+  components?: ComponentRef[] | null;
   version: number;
   definition: string;
 }
+export interface ComponentRef {
+  kind: "agent" | "tool" | "mcp" | "skill" | "prompt" | "workflow";
+  id: string;
+  version: string;
+}
+
 export interface CreateEvaluationRequest {
   name: string;
   targetId: string;
@@ -130,6 +138,8 @@ export interface EvaluationSnapshot {
   scorers: Array<ScorerVersion & { id: string; source: Scorer["source"] }>;
 }
 export interface Score {
+  source?: "real" | "mock";
+  decision?: { model: string; answers: Record<string, unknown> };
   scorerId: string;
   value: number;
   passed: boolean;
@@ -167,6 +177,8 @@ export interface SampleResult {
   scores: Score[];
   trace: Array<{
     name: string;
+    component?: ComponentRef;
+    provenance?: "configured" | "observed";
     kind: "SANDBOX" | "LLM" | "GUARDRAIL" | "SCORER";
     durationMs: number;
     detail: string;

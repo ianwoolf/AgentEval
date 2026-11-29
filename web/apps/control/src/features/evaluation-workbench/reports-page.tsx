@@ -542,7 +542,7 @@ export function ReportDetail({
                     >
                       <div className="flex justify-between gap-2 text-sm">
                         <span className="font-medium">
-                          {s.name} · v{s.version}
+                          {s?.name ?? score.scorerId}{s ? ` · v${s.version}` : ""}{score.source === "mock" ? " · Mock" : ""}
                         </span>
                         <Pill tone={score.passed ? "good" : "bad"}>
                           {score.value.toFixed(2)}
@@ -551,7 +551,11 @@ export function ReportDetail({
                       <p className="mt-2 text-xs leading-5 text-muted-foreground">
                         {score.reason}
                       </p>
-                      <details className="mt-3">
+                      {score.decision && <details className="mt-3">
+                        <summary>Decision answers · {score.decision.model}</summary>
+                        <JsonPreview value={score.decision.answers}/>
+                      </details>}
+                      {s && <details className="mt-3">
                         <summary className="cursor-pointer text-xs text-primary">
                           Evaluator definition
                         </summary>
@@ -560,7 +564,7 @@ export function ReportDetail({
                             ? `Repository: ${s.repoUrl}\nScript: ${s.scriptPath}`
                             : s.definition}
                         </pre>
-                      </details>
+                      </details>}
                     </div>
                   );
                 })}
@@ -1200,13 +1204,16 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
         {sample && <div className="space-y-6 px-5 pb-6">
           <div className="flex gap-3"><Pill>{sample.status}</Pill><Pill>{Math.round(sample.latencyMs)} ms</Pill></div>
           {sample.error && <p role="alert" className="text-destructive">{sample.error}</p>}
+          {sample.trace.some(span=>span.component) && <section><h3 className="mb-2 font-medium">Component versions</h3><ul className="space-y-1 text-sm">
+            {sample.trace.filter(span=>span.component).map((span, index)=><li key={index}>{span.component!.kind} · {span.component!.id} @ {span.component!.version} · {span.provenance}</li>)}
+          </ul></section>}
           {([['Input', sample.input], ['Response', sample.output], ['Reference', sample.reference]] as const).map(([label, value]) => <section key={label}><h3 className="mb-2 font-medium">{label}</h3><JsonPreview value={value} /></section>)}
           {sample.guardrail_result&&<section>
             <h3 className="mb-2 font-medium">Guardrail request details</h3>
             <p className="mb-2 text-sm text-muted-foreground">HTTP {sample.guardrail_result.http_status ?? '—'} · Guardrail {latencyText(sample.guardrail_result.guardrail_latency_ms)} · Evaluator {latencyText(sample.guardrail_result.scorer_latency_ms)} · Mock cost ${sample.guardrail_result.cost.amount.toFixed(4)}</p>
             <JsonPreview value={sample.guardrail_result}/>
           </section>}
-          <section><h3 className="mb-2 font-medium">Scores</h3>{sample.scores.map(score => <div key={score.scorerId} className="mb-3 rounded-lg border p-4"><p>{score.scorerId}: {score.value.toFixed(2)} · {score.passed ? "PASS" : "FAIL"}</p><p className="mt-2 text-sm text-muted-foreground">{score.reason}</p></div>)}</section>
+          <section><h3 className="mb-2 font-medium">Scores</h3>{sample.scores.map(score => <div key={score.scorerId} className="mb-3 rounded-lg border p-4"><p>{score.scorerId}: {score.value.toFixed(2)} · {score.passed ? "PASS" : "FAIL"}{score.source === "mock" ? " · Mock" : ""}</p><p className="mt-2 text-sm text-muted-foreground">{score.reason}</p>{score.decision && <details><summary>Decision answers · {score.decision.model}</summary><JsonPreview value={score.decision.answers}/></details>}</div>)}</section>
           <section><h3 className="mb-2 font-medium">Execution trace</h3>{sample.trace.map((span, i) => <div key={i} className="mb-3"><p>{span.name} · {Math.round(span.durationMs)} ms</p><p className="text-sm text-muted-foreground">{span.detail}</p></div>)}</section>
         </div>}
       </SheetContent>
