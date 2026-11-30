@@ -44,7 +44,7 @@ it('Configure saves one reusable dataset reference and run defaults',async()=>{
  await userEvent.click(screen.getByText('1 benchmarks',{exact:true}));
  expect(screen.getByRole('list',{name:'Selected benchmarks'}).textContent).toContain('Safety data');
  expect(screen.queryByLabelText('Aspect ID *')).toBeNull();
- await userEvent.click(screen.getByRole('button',{name:'Save',exact:true}));
+ await userEvent.click(screen.getByRole('button',{name:'Save'}));
  const call=mock.api.mock.calls.find(c=>c[1].endsWith('/configuration'))!;
  const body=JSON.parse(call[2].body);
  expect(body.revision).toBe('10:1');expect(body.target.guardrail_id).toBeNull();expect(body.target.provider).toBeNull();
@@ -126,4 +126,22 @@ it('submits one ordered comparison with per-run endpoints and validated upload',
   datasets:[{dataset_id:'selected',dataset_version:1,upload_id:'upload-shared'}],
  });
  expect(mock.api.mock.calls.filter(c=>c[1].includes('/benchmark-upload?'))).toHaveLength(1);
+});
+
+it('keeps an Agent linked to its dataset and shows every standard evaluator',async()=>{
+ const dataset={id:'dataset-agent',name:'Agent suite',execution_mode:'legacy',scorer_selection:'dataset',benchmarks:[{benchmark_id:'selected',benchmark_version:1,tab_name:null,evaluator:null,evaluators:[{scorer_id:'rule',scorer_version:1},{scorer_id:'judge',scorer_version:2}]}]};
+ mock.state.datasets[0].versions[0]={...version,evaluation_type:'generic',scorerIds:['rule','judge']};
+ mock.state.scorers=[{id:'rule',enabled:true,draft:{name:'Correctness'},versions:[{version:1,execution:{engine:'rule'}}]},{id:'judge',enabled:true,draft:{name:'Tone'},versions:[{version:2,execution:{engine:'llm_judge'}}]}];
+ const target={...mock.state.targets[0],kind:'AGENT',protocol:'http',evaluation_dataset:dataset};
+ mock.api.mockImplementation(async(_p,path)=>path==='guardrail-instances'?{providers:[]}:path==='evaluation-datasets'?[dataset]:path.endsWith('/config')?{...config,execution_mode:'legacy'}:{...target,revision:'new'});
+ render(<EvaluationConfigurator initial={target} onClose={()=>{}} onSaved={()=>{}}/>);
+ expect(await screen.findByLabelText('Dataset *')).toHaveProperty('value','dataset-agent');
+ await userEvent.click(screen.getByRole('button',{name:'Save'}));
+ const call=mock.api.mock.calls.find(c=>c[1].endsWith('/configuration'))!;
+ expect(JSON.parse(call[2].body).config.evaluation_dataset_id).toBe('dataset-agent');
+ cleanup();
+ render(<EvaluationDatasetEditor initial={dataset as any} onClose={()=>{}} onSaved={()=>{}}/>);
+ expect(screen.getByText(/Correctness/)).toBeTruthy();
+ expect(screen.getByText(/Tone/)).toBeTruthy();
+ expect(screen.getByRole('button',{name:'Save dataset'})).toHaveProperty('disabled',false);
 });

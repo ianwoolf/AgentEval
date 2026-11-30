@@ -89,11 +89,15 @@ export interface Scorer {
   versions: ScorerVersion[];
 }
 export interface EvaluationDataset {
+  execution_mode?: "guardrail" | "legacy";
+  scorer_selection?: "shared" | "dataset";
+  scorer_ids?: string[];
   id: string;
   evaluation_id?: string;
   revision?: string;
   name: string;
   benchmarks: Array<{
+    evaluators?: Array<{scorer_id:string;scorer_version:number|null}>;
     benchmark_id: string;
     benchmark_version: number;
     tab_name: string | null;

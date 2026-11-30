@@ -1,4 +1,4 @@
-import {Fragment,useState} from 'react';
+import {Fragment,useState,type ReactNode} from 'react';
 import {useCurrentProjectId} from '@/hooks/use-project';
 import type {EvaluationDataset} from './contracts';
 import {useWorkbench} from './provider';
@@ -7,7 +7,7 @@ import {Button,ErrorText,Field,Input,Modal,Select,Table} from './ui';
 
 type Binding = EvaluationBinding & {mappingText:string};
 
-export function EvaluationDatasetEditor({initial,onClose,onSaved}:{initial?:EvaluationDataset;onClose():void;onSaved(dataset:EvaluationDataset):void}) {
+function GuardrailDatasetEditor({initial,onClose,onSaved,typePicker}:{initial?:EvaluationDataset|undefined;onClose():void;onSaved(dataset:EvaluationDataset):void;typePicker?:ReactNode}) {
  const {state}=useWorkbench(), project=useCurrentProjectId();
  const [id]=useState(initial?.id??`dataset-${crypto.randomUUID()}`);
  const [datasetName,setDatasetName]=useState(initial?.name??'');
@@ -59,7 +59,7 @@ export function EvaluationDatasetEditor({initial,onClose,onSaved}:{initial?:Eval
    <Button variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
    <Button disabled={busy||!datasetName.trim()||!validBindings} onClick={()=>void save()}>Save dataset</Button>
   </div></>}>
-  <fieldset disabled={busy} className="space-y-3">
+  <fieldset disabled={busy} className="space-y-3">{typePicker}
    <Field label="Dataset name *"><Input maxLength={200} value={datasetName} onChange={e=>setDatasetName(e.target.value)}/></Field>
    <div className="flex flex-wrap items-center justify-between gap-2">
     <span className="text-sm font-medium">{bindings.length} benchmarks</span>
@@ -95,6 +95,7 @@ export function EvaluationDatasetEditor({initial,onClose,onSaved}:{initial?:Eval
        </div></td>
       </tr>
       {isExpanded&&<tr><td colSpan={5}><div className="grid gap-3 rounded border bg-muted/20 p-3 sm:grid-cols-2">
+       {!scorers.length&&<p className="text-sm text-muted-foreground sm:col-span-2">Direct Guardrail Scan requires a published Git classifier. Rule, LLM judge and Decision evaluators are available in Standard datasets.</p>}
        <Field label="Evaluator *"><Select value={b.scorer_id} onChange={e=>{
         const selected=scorers.find(item=>item.id===e.target.value);
         patch(id,{scorer_id:e.target.value,scorer_version:selected?.versions.filter(v=>v.execution?.engine==='git').at(-1)?.version??1});
@@ -121,4 +122,49 @@ export function EvaluationDatasetEditor({initial,onClose,onSaved}:{initial?:Eval
    {!scorers.length&&<p className="text-sm text-muted-foreground">Publish a Git classification evaluator before saving.</p>}
   </fieldset>
  </Modal>;
+}
+
+
+export function EvaluationDatasetEditor(props:{initial?:EvaluationDataset|undefined;onClose():void;onSaved(dataset:EvaluationDataset):void}) {
+ const [mode,setMode]=useState(props.initial?.execution_mode??(props.initial?'guardrail':'legacy'));
+ const typePicker=!props.initial&&<Field label="Dataset type"><Select value={mode} onChange={e=>setMode(e.target.value as 'legacy'|'guardrail')}>
+   <option value="legacy">Standard · Agent / LLM / Rule</option><option value="guardrail">Direct Guardrail Scan · Git classifier</option>
+  </Select></Field>;
+ return mode==='legacy'?<StandardDatasetEditor {...props} typePicker={typePicker}/>:<GuardrailDatasetEditor {...props} typePicker={typePicker}/>;
+}
+
+function StandardDatasetEditor({initial,onClose,onSaved,typePicker}:{initial?:EvaluationDataset|undefined;onClose():void;onSaved(dataset:EvaluationDataset):void;typePicker?:ReactNode}) {
+ const {state}=useWorkbench(),project=useCurrentProjectId();
+ const [name,setName]=useState(initial?.name??'');
+ const [id]=useState(initial?.id??`dataset-${crypto.randomUUID()}`);
+ const [members,setMembers]=useState(initial?.benchmarks??[]);
+ const [busy,setBusy]=useState(false),[error,setError]=useState('');
+ const available=state.datasets.filter(d=>d.versions.some(v=>v.evaluation_type!=='guardrail'));
+ const refs=(member:EvaluationDataset['benchmarks'][number])=>{
+  const version=available.find(d=>d.id===member.benchmark_id)?.versions.find(v=>v.version===member.benchmark_version);
+  const ids=initial?.scorer_selection==='shared'?initial.scorer_ids??[]:version?.scorerIds??[];
+  return ids.map(id=>({id,name:state.scorers.find(s=>s.id===id)?.draft.name??id}));
+ };
+ async function save(){
+  setBusy(true);setError('');
+  try {
+   const saved=await executionApi<EvaluationDataset>(project,`evaluation-datasets/${encodeURIComponent(id)}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+    name,execution_mode:'legacy',scorer_selection:initial?.scorer_selection??'dataset',scorer_ids:initial?.scorer_ids??[],revision:initial?.revision,
+    benchmarks:members.map(({evaluators,...member})=>member),
+   })});onSaved(saved);
+  }catch(e){setError((e as Error).message);}finally{setBusy(false);}
+ }
+ return <Modal title={initial?'Configure dataset':'New dataset'} description="Group published benchmarks. Each benchmark keeps all of its assigned evaluators." onClose={onClose}
+ footer={<><ErrorText message={error}/><div className="flex justify-end gap-2"><Button variant="outline" onClick={onClose}>Cancel</Button><Button disabled={busy||!name.trim()||!members.length||members.some(m=>!refs(m).length)} onClick={()=>void save()}>Save dataset</Button></div></>}>
+ <div className="space-y-3">{typePicker}<Field label="Dataset name *"><Input value={name} onChange={e=>setName(e.target.value)}/></Field>
+ <p className="text-xs text-muted-foreground">Manage Rule, LLM judge, Decision and script evaluators in Benchmark library → Assigned scorers. Published versions keep their existing assignments.</p>
+ <Select aria-label="Add benchmark" value="" disabled={members.length>=20} onChange={e=>{const d=available.find(d=>d.id===e.target.value);const v=d?.versions.filter(v=>v.evaluation_type!=='guardrail').at(-1);if(d&&v)setMembers([...members,{benchmark_id:d.id,benchmark_version:v.version,tab_name:null,evaluator:null}]);}}>
+ <option value="">Add benchmark…</option>{available.filter(d=>!members.some(m=>m.benchmark_id===d.id)).map(d=><option key={d.id} value={d.id}>{d.draft.name}</option>)}</Select>
+ <Table><thead><tr><th>Benchmark</th><th>Version</th><th>Evaluators</th><th/></tr></thead><tbody>{members.map(m=>{
+ const d=available.find(d=>d.id===m.benchmark_id);
+ return <tr key={m.benchmark_id}><th>{d?.draft.name??m.benchmark_id}</th><td><Select aria-label={`${d?.draft.name??m.benchmark_id} version`} value={m.benchmark_version} onChange={e=>setMembers(members.map(x=>x===m?{...x,benchmark_version:Number(e.target.value)}:x))}>
+ {d?.versions.filter(v=>v.evaluation_type!=='guardrail').map(v=><option key={v.version} value={v.version}>v{v.version}</option>)}</Select></td>
+ <td>{refs(m).map(ref=><div key={ref.id}>{ref.name}</div>)}{!refs(m).length&&'No evaluators assigned'}</td>
+ <td><Button variant="ghost" onClick={()=>setMembers(members.filter(x=>x!==m))}>Remove</Button></td></tr>;
+ })}</tbody></Table></div></Modal>;
 }

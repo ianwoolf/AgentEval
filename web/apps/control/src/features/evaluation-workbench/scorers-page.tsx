@@ -186,8 +186,13 @@ export function ScorersPage() {
 }
 function DatasetUsage({ datasets, scorerId }: { datasets: Dataset[]; scorerId: string }) {
   const {state}=useWorkbench();
-  const usage=state.targets.flatMap(t=>(t.evaluation_config?.guardrail_bindings??[]).filter(b=>b.scorer_id===scorerId).map(b=>({target:t,binding:b})));
-  return usage.length ? <ul className="space-y-1 text-xs">{usage.map(({target,binding})=><li key={`${target.id}:${binding.dataset_id}`}><span className="font-medium">{target.name}</span> · {datasets.find(d=>d.id===binding.dataset_id)?.draft.name??binding.dataset_id} v{binding.dataset_version} · evaluator v{binding.scorer_version}</li>)}</ul> : <p className="text-xs text-muted-foreground">Not used by a configured evaluation</p>;
+  const usage=state.targets.flatMap(target=>{
+    const members=target.evaluation_dataset?.benchmarks;
+    if(members)return members.flatMap(member=>(member.evaluators??(member.evaluator?[member.evaluator]:[]))
+      .filter(ref=>ref.scorer_id===scorerId).map(ref=>({target,binding:{...ref,dataset_id:member.benchmark_id,dataset_version:member.benchmark_version}})));
+    return (target.evaluation_config?.guardrail_bindings??[]).filter(b=>b.scorer_id===scorerId).map(binding=>({target,binding}));
+  });
+  return usage.length ? <ul className="space-y-1 text-xs">{usage.map(({target,binding})=><li key={`${target.id}:${binding.dataset_id}`}><span className="font-medium">{target.name}</span> · {datasets.find(d=>d.id===binding.dataset_id)?.draft.name??binding.dataset_id} v{binding.dataset_version} · evaluator {binding.scorer_version?`v${binding.scorer_version}`:'installed'}</li>)}</ul> : <p className="text-xs text-muted-foreground">Not used by a configured evaluation</p>;
 }
 
 function ScorerEditor({

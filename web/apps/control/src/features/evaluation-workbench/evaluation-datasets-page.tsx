@@ -60,7 +60,7 @@ export function EvaluationDatasetsPage() {
         const usedBy=state.targets.filter(target=>target.evaluation_dataset?.id===dataset.id);
         return <Fragment key={dataset.id}>
           <tr>
-            <th scope="row">{dataset.name}</th>
+            <th scope="row">{dataset.name}<span className="block text-xs font-normal text-muted-foreground">{dataset.execution_mode==='legacy'?'Standard evaluation':'Direct Guardrail Scan'}</span></th>
             <td>{members.length}</td>
             <td>{complete?cases.toLocaleString():'—'}</td>
             <td title={usedBy.map(target=>target.name).join(', ')}>{usedBy.length||'—'}</td>
@@ -74,14 +74,14 @@ export function EvaluationDatasetsPage() {
             </div></td>
           </tr>
           {active&&<tr><td colSpan={5}><Table>
-            <thead><tr><th>Benchmark</th><th>Version</th><th>Cases</th><th>Evaluator</th><th>Excel tab</th></tr></thead>
+            <thead><tr><th>Benchmark</th><th>Version</th><th>Cases</th><th>Evaluators</th><th>Excel tab</th></tr></thead>
             <tbody>{members.map(({member,benchmark,version})=>{
-              const evaluator=state.scorers.find(item=>item.id===member.evaluator?.scorer_id);
+              const evaluators=member.evaluators??(member.evaluator?[member.evaluator]:[]);
               return <tr key={member.benchmark_id}>
                 <th scope="row">{version?.name??benchmark?.draft.name??member.benchmark_id}</th>
                 <td>v{member.benchmark_version}</td>
                 <td>{version?.rows.length.toLocaleString()??'—'}</td>
-                <td>{member.evaluator?`${evaluator?.draft.name??member.evaluator.scorer_id} · v${member.evaluator.scorer_version}`:'—'}</td>
+                <td>{evaluators.length?evaluators.map(ref=>{const scorer=state.scorers.find(item=>item.id===ref.scorer_id);return <div key={ref.scorer_id}>{scorer?.draft.name??ref.scorer_id} · {ref.scorer_version?`v${ref.scorer_version}`:'installed'}{!scorer?' (unavailable)':''}</div>}):'No evaluators assigned'}</td>
                 <td>{member.tab_name??'Automatic'}</td>
               </tr>;
             })}</tbody>
