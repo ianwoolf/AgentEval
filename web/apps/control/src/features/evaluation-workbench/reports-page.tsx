@@ -1,4 +1,5 @@
 import {TraceViewer} from './trace-viewer';
+import {agentEvidence, AgentSampleDetails, AgentSampleTrace} from './agent-sample';
 import {SampleColumnFilter} from './sample-column-filter';
 import {aspectLabels} from "./criteria";
 import {GuardrailReport, type BindingResult} from './guardrail-report';
@@ -58,6 +59,7 @@ export function ReportsPage({
   const { state } = useWorkbench();
   const [idQuery, setIdQuery] = useState("");
   const [targetId, setTargetId] = useState("ALL");
+  const [reportType, setReportType] = useState("ALL");
   const [comparison, setComparison] = useState<{source:string;reference:string}>();
   const run = state.evaluations.find((e) => e.id === evaluationId);
   const groupId = run?.remote?.concurrency_group ?? evaluationId;
@@ -94,6 +96,8 @@ export function ReportsPage({
     );
   const groups = new Map<string, Evaluation[]>();
   for (const evaluation of state.evaluations) {
+    const kind = evaluation.remote?.execution_mode === "guardrail" ? "GUARDRAIL" : evaluation.snapshot.target.kind;
+    if (reportType !== "ALL" && kind !== reportType) continue;
     if (targetId !== "ALL" && evaluation.snapshot.target.id !== targetId) continue;
     const groupId = evaluation.remote?.concurrency_group;
     const key = groupId ? `group:${groupId}` : `run:${evaluation.id}`;
@@ -110,7 +114,7 @@ export function ReportsPage({
       title="Reports"
       description="Find an evaluation, inspect individual samples and trace every score back to its configuration."
     >
-      <div className="grid gap-4 rounded-xl border bg-card p-5 sm:grid-cols-2">
+      <div className="grid gap-4 rounded-xl border bg-card p-5 sm:grid-cols-3">
         <Field
           label="Evaluation ID"
           hint="Exact match by run ID or comparison group ID."
@@ -120,6 +124,13 @@ export function ReportsPage({
             placeholder="e.g. eval-demo-001"
             onChange={(e) => setIdQuery(e.target.value)}
           />
+        </Field>
+        <Field label="Report type">
+          <Select value={reportType} onChange={(e) => setReportType(e.target.value)}>
+            <option value="ALL">All report types</option>
+            <option value="GUARDRAIL">Guardrail</option>
+            <option value="AGENT">Agent</option>
+          </Select>
         </Field>
         <Field label="Test target">
           <Select
@@ -223,6 +234,7 @@ export function ReportsPage({
             onClick={() => {
               setIdQuery("");
               setTargetId("ALL");
+              setReportType("ALL");
             }}
           >
             Clear filters
@@ -919,6 +931,7 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
   const {state:catalog}=useWorkbench();
   const projectId = useCurrentProjectId();
   const isGuardrail = remote.execution_mode === 'guardrail';
+  const isAgent = !isGuardrail && run.snapshot.target.kind === 'AGENT';
   const [guardrailReport, setGuardrailReport] = useState<GuardrailSummary & {binding_results?: BindingResult[]; strategy_results?: Array<{strategy:string}>}>({});
   const [columnFilters,setColumnFilters]=useState<Record<string,string[]>>({});
   const [sampleSort,setSampleSort]=useState<{column:string;order:'asc'|'desc'}|null>(null);
@@ -941,7 +954,9 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [traceSampleId, setTraceSampleId] = useState('');
   const sample = samples.find(s => s.id === selectedId);
+  const traceSample = samples.find(s => s.id === traceSampleId) ?? samples[0];
   useEffect(() => {
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
@@ -978,9 +993,9 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
   if (datasetFilter!=='ALL') sampleFilters.set('dataset_id',datasetFilter);
   if(Object.keys(columnFilters).length)sampleFilters.set('columns',JSON.stringify(columnFilters));
   if(sampleSort){sampleFilters.set('sort_by',sampleSort.column);sampleFilters.set('sort_order',sampleSort.order);}
-  const sampleQuery = sampleFilters.toString();
+  const sampleQuery = reportTab === 'Samples' ? sampleFilters.toString() : '';
   useEffect(() => {
-    if (reportTab !== 'Samples') return;
+    if (reportTab !== 'Samples' && !(isAgent && reportTab === 'Traces')) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     setSamplesLoading(true);
@@ -1005,7 +1020,7 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
     }
     void refreshSamples();
     return () => { active = false; clearTimeout(timer); };
-  }, [projectId, samplesPath, samplePage, sampleQuery, reportTab, retry, run.status]);
+  }, [projectId, samplesPath, samplePage, sampleQuery, reportTab, retry, run.status, isAgent]);
 
   const pageCount = Math.max(1, Math.ceil(samplesTotal / 100));
   const currentPage = Math.min(samplePage, pageCount - 1);
@@ -1045,7 +1060,27 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
       <span>P95 <strong>{latencyText(latency?.p95_ms)}</strong></span>
       <span className="text-muted-foreground">Sample execution latency</span>
     </section>}
-    {reportTab==='Traces'&&<TraceViewer evaluationId={remote.experiment_id} running={run.status==='RUNNING'}/>}
+    {reportTab==='Traces'&&(isAgent ? <section aria-label="Agent traces" className="space-y-4">
+      {samplesError && <p role="alert" className="text-destructive">{samplesError}</p>}
+      {samplesLoading && <p role="status">Loading sample traces…</p>}
+      {traceSample && <>
+        <div className="flex flex-wrap items-end gap-3">
+          <Field label="Trace sample"><Select value={traceSample.id} onChange={event=>setTraceSampleId(event.target.value)}>
+            {samples.map(row=><option key={row.id} value={row.id}>{row.caseid ?? row.id} · {row.status}</option>)}
+          </Select></Field>
+          {pageCount > 1 && <div className="flex items-center gap-2">
+            <Button variant="outline" disabled={currentPage===0} onClick={()=>setSamplePage(currentPage-1)}>Previous page</Button>
+            <span className="text-sm">{currentPage+1} / {pageCount}</span>
+            <Button variant="outline" disabled={currentPage+1>=pageCount} onClick={()=>setSamplePage(currentPage+1)}>Next page</Button>
+          </div>}
+        </div>
+        <AgentSampleTrace key={traceSample.id} sample={traceSample}/>
+      </>}
+      {!traceSample && !samplesLoading && !samplesError && <Empty>No Agent samples have been stored yet.</Empty>}
+      <details className="rounded-lg border p-3"><summary className="mb-2 cursor-pointer text-sm font-medium">Runner OpenTelemetry spans</summary>
+        <TraceViewer evaluationId={remote.experiment_id} running={run.status==='RUNNING'}/>
+      </details>
+    </section> : <TraceViewer evaluationId={remote.experiment_id} running={run.status==='RUNNING'}/>)}
     {reportTab==='Overview'&&remote.execution_mode==='guardrail'&&<GuardrailReport evaluationId={remote.experiment_id} running={run.status==='RUNNING'}
       report={guardrailReport} groupComparison={{
         grouped:!!remote.concurrency_group, reportId:run.id, catalog:catalog.evaluations, concurrency,
@@ -1159,13 +1194,14 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
         <thead><tr>{[
           ['sample_id','Sample'],...(isGuardrail?[['caseid','Case ID']]:[]),['dataset_id','Dataset'],['status','Status'],
           ...(isGuardrail?[['strategy','Strategy'],['outcome','Outcome'],['http_status','HTTP'],['guardrail_latency','Guardrail latency']]:[]),
-          ['duration','Duration'],['scores','Scores'],['input','Input'],['response','Response'],
+          ['duration','Duration'],['scores','Scores'],['input','Input'],['response',isAgent?'Answer':'Response'],
+          ...(isAgent?[['agent_tokens','Tokens in / out'],['agent_tools','Tools']]:[]),
         ].map(([column,label])=>{
           const sortable=['scores','duration','guardrail_latency'].includes(column!);
           const active=sampleSort!==null && sampleSort.column===column;
           const SortIcon=active?(sampleSort.order==='asc'?ArrowUp:ArrowDown):ArrowUpDown;
           return <th key={column} scope="col" aria-sort={sortable?(active?(sampleSort.order==='asc'?'ascending':'descending'):'none'):undefined}>
-          {column==='caseid'?label:sortable?<button type="button" aria-label={'Sort by '+label} title={column==='scores'?'Sort by mean evaluator score; missing values appear last.':'Click to change sort order.'}
+          {column==='caseid'||column?.startsWith('agent_')?label:sortable?<button type="button" aria-label={'Sort by '+label} title={column==='scores'?'Sort by mean evaluator score; missing values appear last.':'Click to change sort order.'}
            className={'inline-flex items-center gap-1.5 whitespace-nowrap rounded px-1 py-1 hover:bg-muted '+(active?'text-primary':'')}
            onClick={()=>{setSampleSort(previous=>previous?.column===column
              ? previous.order==='asc'?{column:column!,order:'desc'}:null
@@ -1179,7 +1215,9 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
             return next;
            });setSamplePage(0);setSelectedId(null);}}/>}
         </th>;})}</tr></thead>
-        <tbody>{pageSamples.map(row => <tr key={row.id}>
+        <tbody>{pageSamples.map(row => {
+          const agent = isAgent ? agentEvidence(row) : undefined;
+          return <tr key={row.id}>
           <td><Button variant="link" onClick={() => setSelectedId(row.id)}>{row.id}<ChevronRight /></Button></td>
           {isGuardrail&&<td className="font-mono text-xs">{row.caseid ?? row.guardrail_result?.caseid ?? '—'}</td>}
           <td>{remote.datasets?.find(d=>d.dataset_id===row.dataset_id)?.name??row.dataset_id??run.snapshot.dataset.name} · v{row.dataset_version??run.snapshot.dataset.version}</td>
@@ -1193,9 +1231,10 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
           </>}
           <td className="whitespace-nowrap">{Math.round(row.latencyMs)} ms</td>
           <td>{row.scores.length ? row.scores.map(score => <div key={score.scorerId} className="whitespace-nowrap">{score.scorerId}: {score.value.toFixed(2)}</div>) : "—"}</td>
-          <td className="max-w-72"><div className="line-clamp-3 break-words">{textValue(row.input)}</div></td>
-          <td className="max-w-72"><div className="line-clamp-3 break-words">{textValue(row.output)}</div></td>
-        </tr>)}</tbody>
+          <td className="max-w-72"><div className="line-clamp-3 break-words">{isAgent && typeof row.input.message==='string' ? row.input.message : textValue(row.input)}</div></td>
+          <td className="max-w-72"><div className="line-clamp-3 break-words">{agent ? agent.answer ?? (agent.actual === undefined ? '—' : textValue(agent.actual)) : textValue(row.output)}</div></td>
+          {agent && <><td className="whitespace-nowrap tabular-nums">{agent.inputTokens?.toLocaleString() ?? '—'} / {agent.outputTokens?.toLocaleString() ?? '—'}</td><td>{agent.tools.length || '—'}</td></>}
+        </tr>;})}</tbody>
       </Table>
     </section>}
     <Sheet open={!!sample} onOpenChange={open => { if (!open) setSelectedId(null); }}>
@@ -1207,7 +1246,7 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
           {sample.trace.some(span=>span.component) && <section><h3 className="mb-2 font-medium">Component versions</h3><ul className="space-y-1 text-sm">
             {sample.trace.filter(span=>span.component).map((span, index)=><li key={index}>{span.component!.kind} · {span.component!.id} @ {span.component!.version} · {span.provenance}</li>)}
           </ul></section>}
-          {([['Input', sample.input], ['Response', sample.output], ['Reference', sample.reference]] as const).map(([label, value]) => <section key={label}><h3 className="mb-2 font-medium">{label}</h3><JsonPreview value={value} /></section>)}
+          {isAgent ? <AgentSampleDetails sample={sample}/> : ([['Input', sample.input], ['Response', sample.output], ['Reference', sample.reference]] as const).map(([label, value]) => <section key={label}><h3 className="mb-2 font-medium">{label}</h3><JsonPreview value={value} /></section>)}
           {sample.guardrail_result&&<section>
             <h3 className="mb-2 font-medium">Guardrail request details</h3>
             <p className="mb-2 text-sm text-muted-foreground">HTTP {sample.guardrail_result.http_status ?? '—'} · Guardrail {latencyText(sample.guardrail_result.guardrail_latency_ms)} · Evaluator {latencyText(sample.guardrail_result.scorer_latency_ms)} · Mock cost ${sample.guardrail_result.cost.amount.toFixed(4)}</p>

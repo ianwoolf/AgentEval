@@ -14,6 +14,28 @@ function setup() {
  const run = createFixtures().evaluations[0]!;
  store.evaluations = [{...run, id:'eval-live', status:'COMPLETED', results:[], remote:{id:'eval-live',name:run.name,status:'COMPLETED',created_at:run.createdAt,snapshot:run.snapshot,experiment_id:'exp-live',completed:1,phase:'COMPLETED',model_id:'glm-dev',scorer_ids:['mock-score'],scoring_mode:'mock'}}];
 }
+it('filters Agent and Guardrail reports independently of the run ID', async () => {
+ setup();
+ const run = store.evaluations[0]!;
+ store.evaluations = [
+  {...run, id:'agent-run', name:'Refund Agent report', snapshot:{...run.snapshot, target:{...run.snapshot.target, kind:'AGENT'}}},
+  {...run, id:'guardrail-run', name:'Guardrail report', remote:{...run.remote!, execution_mode:'guardrail'}},
+ ];
+ const user = userEvent.setup();
+ render(<ReportsPage evaluationId="" onSelect={vi.fn()}/>);
+ const type = screen.getByLabelText('Report type');
+ await user.selectOptions(type,'AGENT');
+ expect(screen.getByText('Refund Agent report')).toBeTruthy();
+ expect(screen.queryByText('Guardrail report')).toBeNull();
+ await user.selectOptions(type,'GUARDRAIL');
+ expect(screen.queryByText('Refund Agent report')).toBeNull();
+ expect(screen.getByText('Guardrail report')).toBeTruthy();
+ await user.type(screen.getByLabelText('Evaluation ID'),'agent-run');
+ expect(screen.queryByText('Refund Agent report')).toBeNull();
+ await user.click(screen.getByRole('button',{name:'Clear filters'}));
+ expect(screen.getByText('Refund Agent report')).toBeTruthy();
+ expect(screen.getByText('Guardrail report')).toBeTruthy();
+});
 it('lists a concurrency group once and finds it by any member run ID', async () => {
  setup();
  const single = store.evaluations[0]!;
@@ -75,7 +97,7 @@ it('shows group evidence on the same page and supports explicit comparison', asy
  expect(chart.getByRole('img',{name:'Dataset · v1 · P95 · Run 2 · 1.0 ms'})).toBeTruthy();
  expect(within(chart.getByRole('table')).getAllByRole('row')).toHaveLength(3);
  expect(within(chart.getByRole('table')).getAllByRole('columnheader').map(cell=>cell.textContent)).toEqual([
-  'Requests','Dataset','Run','Malicious (Pos)','Benign (Neg)','Precision','Recall','Accuracy','F1 score','Error rate','FPR','FNR','P50','P95',
+  'Requests','Benchmark','Run','Malicious (Pos)','Benign (Neg)','Precision','Recall','Accuracy','F1 score','Error rate','FPR','FNR','P50','P95',
  ]);
  expect(within(chart.getByRole('table')).getAllByText('100.0% · 1/1')).toHaveLength(2);
  await user.selectOptions(chart.getByRole('combobox',{name:'Runs shown in chart and table'}),'a8');
@@ -100,7 +122,7 @@ it('shows group evidence on the same page and supports explicit comparison', asy
  const option=within(screen.getByRole('listbox',{name:'Comparison runs'})).getByRole('option',{name:/Concurrency 8.*Different benchmark version/});
  expect(option.className).toContain('hover:bg-muted');
  await user.click(option);
- expect(screen.getByText(/Dataset versions differ/)).toBeTruthy();
+ expect(screen.getByText(/Benchmark versions differ/)).toBeTruthy();
  await user.click(screen.getByRole('button',{name:'Apply comparison'}));
  const summary=within(await screen.findByRole('region',{name:'Summary'}));
  const compared=within(await summary.findByRole('row',{name:/B · Compared report/}));
@@ -110,7 +132,7 @@ it('shows group evidence on the same page and supports explicit comparison', asy
  expect(compared.getByRole('cell',{name:'8'})).toBeTruthy();
  expect(compared.getByRole('cell',{name:/Environment b8/})).toBeTruthy();
  expect(screen.getByLabelText('Separate benchmark charts')).toBeTruthy();
- expect(within(screen.getByRole('region',{name:'Selected dataset scores'})).getByText('Dataset · v2')).toBeTruthy();
+ expect(within(screen.getByRole('region',{name:'Selected benchmark scores'})).getByText('Dataset · v2')).toBeTruthy();
  await user.click(screen.getByRole('button',{name:'Back to run group'}));
  expect(screen.getByRole('region',{name:'Summary'})).toBeTruthy();
 });
@@ -136,6 +158,34 @@ it('shows an explicit sample-load error instead of silently hiding results', asy
  setup(); vi.stubGlobal('fetch', vi.fn(async () => Response.json({detail:'Storage offline'},{status:503})));
  render(<ReportsPage evaluationId="eval-live" onSelect={() => {}} />);
  expect((await screen.findByRole('alert')).textContent).toContain('Storage offline');
+});
+
+it('reads Agent answers, token usage and model/tool trace details from saved sample evidence', async () => {
+ setup();
+ const run = store.evaluations[0]!;
+ run.snapshot = {...run.snapshot, target:{...run.snapshot.target, kind:'AGENT'}};
+ const sample = {id:'sample-refund',status:'PASS',latencyMs:900,modelLatencyMs:800,costUsd:0,scores:[],trace:[],
+  input:{message:'Check my refund'},reference:{status:'pending'},output:{actual_output:{answer:'Refund pending',status:'pending'},
+   tools_called:[{name:'codex.command_execution',status:'completed',arguments:{command:'cat orders.json'},result:{exit_code:0,output:'fixture result'}}],
+   trajectory:[{event:'turn.completed',usage:{input_tokens:127,output_tokens:23}},
+    {event:'llm.request',status_code:200,duration_ms:500,span_id:'abc',request:{body:{model:'glm-4.7'},truncated:false},response:{body:'provider SSE',truncated:true}}]}};
+ vi.stubGlobal('fetch',vi.fn(async (url:string)=>url.includes('/samples?') ? Response.json({items:[sample],total:1}) : Response.json({items:[],datasets:[]})));
+ const user = userEvent.setup();
+ render(<ReportsPage evaluationId="eval-live" onSelect={vi.fn()}/>);
+ await user.click(screen.getByRole('tab',{name:'Samples'}));
+ const row = await screen.findByRole('row',{name:/sample-refund/});
+ expect(within(row).getByText('Refund pending')).toBeTruthy();
+ expect(within(row).getByText('127 / 23')).toBeTruthy();
+ await user.click(within(row).getByRole('button'));
+ const dialog = within(screen.getByRole('dialog'));
+ expect(dialog.getByText('Not reported')).toBeTruthy();
+ expect(dialog.getByText('cat orders.json')).toBeTruthy();
+ await user.keyboard('{Escape}');
+ await user.click(screen.getByRole('tab',{name:'Traces'}));
+ const trace = within(await screen.findByRole('region',{name:'Agent traces'}));
+ expect(await trace.findByText('LLM request 1 · glm-4.7 · HTTP 200 · 500 ms')).toBeTruthy();
+ expect(trace.getByText('Provider response (truncated)')).toBeTruthy();
+ expect(trace.getByText('codex.command_execution · completed · exit 0')).toBeTruthy();
 });
 
 it('compares datasets and filters sample details within the same evaluation',async()=>{

@@ -4,6 +4,7 @@ import {executionApi,executionPages} from './remote';
 import {useWorkbench} from './provider';
 import type {Target} from './contracts';
 import {Button,ErrorText,Field,Frame,Input,Select,Textarea,Tabs,Pill} from './ui';
+import {AgentDebugChat} from './agent-debug-chat';
 
 export interface AgentConfiguration {
  runtime:'codex';agent_id:string;agent_version:string;model_id:string;
@@ -25,13 +26,12 @@ export function TargetsPage(){
  const [instance,setInstance]=useState<Instance|null>(null),[logs,setLogs]=useState('');
  const [versions,setVersions]=useState<Array<RegisteredTarget&{config_hash?:string}>>([]);
  const [models,setModels]=useState<Array<{model_id:string;model:string}>>([]);
- const [message,setMessage]=useState(''),[result,setResult]=useState('');
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [search,setSearch]=useState('');
  async function load(){const rows=await executionPages<RegisteredTarget>(project,'targets');setItems(rows);setState(s=>({...s,targets:rows}));}
  useEffect(()=>{void load().catch(e=>setError(e.message));void executionApi<{items:typeof models}>(project,'agent-runtime-profiles').then(r=>setModels(r.items)).catch(e=>setError(e.message));},[project]);
  function choose(t:RegisteredTarget|null){
-  setSelected(t);setCreating(!t);setId(t?.id??'');setName(t?.name??'');setTab('Configuration');setError('');setNotice('');setResult('');setLogs('');setInstance(null);
+  setSelected(t);setCreating(!t);setId(t?.id??'');setName(t?.name??'');setTab('Configuration');setError('');setNotice('');setLogs('');setInstance(null);
   const c=t?.agent_config??blank();setCfg(c);setFiles(JSON.stringify(c.files,null,2));setSchema(c.output_schema?JSON.stringify(c.output_schema,null,2):'');
   setMode(t?.agent_config?'codex':t?.kind==='GUARDRAIL'?'guardrail':t?.protocol??'codex');
   setAgentId(t?.components?.find(x=>x.kind==='agent')?.id??'');setAgentVersion(t?.components?.find(x=>x.kind==='agent')?.version??'1.0.0');
@@ -53,10 +53,9 @@ export function TargetsPage(){
    components:config?null:mode==='guardrail'?null:[{kind:'agent',id:agentId||id,version:agentVersion}],provider:selected?.provider??null,guardrail_id:selected?.guardrail_id??null};
   const saved=await executionApi<RegisteredTarget>(project,`targets/${encodeURIComponent(id)}`,send(payload));await load();choose(saved);setNotice(`Published Target v${saved.version}. Existing instances keep their pinned version.`);
  }catch(e){setError((e as Error).message);}finally{setBusy(false);}}
- async function action(kind:'start'|'stop'|'invoke'){if(!selected)return;setBusy(true);setError('');try{
+ async function action(kind:'start'|'stop'){if(!selected)return;setBusy(true);setError('');try{
   const path=`targets/${selected.id}/instance`;
-  if(kind==='invoke'){const value=await executionApi(project,path+'/invoke',send({message}));setResult(JSON.stringify(value,null,2));}
-  else {const info=await executionApi<Instance>(project,path,kind==='start'?send({version:selected.version}):{method:'DELETE'});setInstance(info);}
+  const info=await executionApi<Instance>(project,path,kind==='start'?send({version:selected.version}):{method:'DELETE'});setInstance(info);
  }catch(e){setError((e as Error).message);}finally{setBusy(false);}}
  const field=(key:keyof AgentConfiguration,value:string|number)=>setCfg(c=>({...c,[key]:value}));
  return <Frame title="Target" description="Manage the Agent, its versioned configuration and standalone runtime. Evaluation settings live in Evaluation."
@@ -86,8 +85,8 @@ export function TargetsPage(){
  <div className="flex flex-wrap items-center gap-2"><Button disabled={busy||instance?.status!=='Stopped'} onClick={()=>void action('start')}>Start agent</Button><Button variant="outline" disabled={busy||!instance||instance.status==='Stopped'} onClick={()=>void action('stop')}>Stop agent</Button><span className="text-xs text-muted-foreground">Kubernetes · Agent only · No dataset or evaluator</span></div>
  {instance?.stale&&<p role="alert" className="text-sm text-amber-700">This instance uses an older Target version. Stop it, then start the current version.</p>}
  {instance?.endpoint&&<p className="break-all font-mono text-xs">{instance.endpoint}</p>}
- <Field label="Test input"><Textarea rows={2} value={message} onChange={e=>setMessage(e.target.value)} placeholder="Ask the Agent a question…"/></Field><Button disabled={busy||instance?.status!=='Running'||instance.stale||!message.trim()} onClick={()=>void action('invoke')}>{busy?'Working…':'Send to agent'}</Button>
- <div className="grid gap-3 xl:grid-cols-2"><div><h3 className="mb-1 text-sm font-medium">Response & tool evidence</h3><pre className="h-64 overflow-auto whitespace-pre-wrap rounded bg-muted p-3 text-xs">{result||'Responses appear here. Debug calls do not create evaluation reports.'}</pre></div><div><h3 className="mb-1 text-sm font-medium">Runtime logs</h3><pre className="h-64 overflow-auto whitespace-pre-wrap rounded bg-muted p-3 text-xs">{logs||'No runtime logs yet.'}</pre></div></div>
+ <AgentDebugChat key={project+':'+selected.id} project={project} targetId={selected.id} version={selected.version} ready={!busy&&instance?.status==='Running'&&!instance.stale}/>
+ <details className="rounded border p-3"><summary className="cursor-pointer text-sm font-medium">Runtime logs</summary><pre className="mt-2 h-64 overflow-auto whitespace-pre-wrap rounded bg-muted p-3 text-xs">{logs||'No runtime logs yet.'}</pre></details>
  </>}</div>}
  {tab==='Versions'&&<div className="mt-3 max-h-[60vh] space-y-2 overflow-auto">{versions.slice().reverse().map(v=><details key={v.version} className="rounded border p-3"><summary className="cursor-pointer text-sm">Target v{v.version} · {v.agent_config?`${v.agent_config.agent_id} @ ${v.agent_config.agent_version}`:'External identity'}{v.version===selected?.version?' · Current':''}</summary><pre className="mt-2 overflow-auto whitespace-pre-wrap text-xs">{JSON.stringify(v,null,2)}</pre></details>)}</div>}
  </>}</section></div></Frame>;

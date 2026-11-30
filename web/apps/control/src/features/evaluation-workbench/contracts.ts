@@ -173,6 +173,7 @@ export interface SampleResult {
   status: "PASS" | "FAIL" | "ERROR";
   error: string | null;
   latencyMs: number;
+  modelLatencyMs?: number | null;
   costUsd: number;
   scores: Score[];
   trace: Array<{

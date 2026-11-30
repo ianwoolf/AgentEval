@@ -8,7 +8,7 @@ vi.mock('./remote',()=>({executionApi:mock.api,executionPages:mock.pages}));
 vi.mock('./provider',()=>({useWorkbench:()=>({setState:mock.setState})}));
 vi.mock('@/hooks/use-project',()=>({useCurrentProjectId:()=> 'individual'}));
 const target={id:'agent',name:'Refund Agent',version:3,kind:'AGENT',protocol:'http',agent_config:{runtime:'codex',agent_id:'refund',agent_version:'2.0.0',model_id:'glm-dev',prompt_id:'p',prompt_version:'1.0.0',prompt:'Read orders.',files:{},output_schema:null,timeout_seconds:150}};
-beforeEach(()=>{mock.api.mockReset();mock.pages.mockResolvedValue([target]);mock.api.mockImplementation(async(_p,path,init)=>path==='agent-runtime-profiles'?{items:[{model_id:'glm-dev',model:'glm-4.7'}]}:path.endsWith('/versions')?{items:[target]}:path.endsWith('/logs')?{logs:''}:init?.method==='POST'?{status:'Starting',version:3}:{status:'Stopped',version:null});});
+beforeEach(()=>{mock.api.mockReset();mock.pages.mockResolvedValue([target]);mock.api.mockImplementation(async(_p,path,init)=>path.includes('/debug/conversations')?{items:[],total:0}:path==='agent-runtime-profiles'?{items:[{model_id:'glm-dev',model:'glm-4.7'}]}:path.endsWith('/versions')?{items:[target]}:path.endsWith('/logs')?{logs:''}:init?.method==='POST'?{status:'Starting',version:3}:{status:'Stopped',version:null});});
 afterEach(cleanup);
 it('starts the pinned Agent without dataset or evaluator settings',async()=>{
  const user=userEvent.setup();render(<TargetsPage/>);

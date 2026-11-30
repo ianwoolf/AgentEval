@@ -6,7 +6,7 @@ import { ProjectService } from "../../../../../../projects/project-service";
 export default defineHandler(async (event) => {
   const request = event.req;
   const url = new URL(request.url);
-  if (!["GET", "POST", "PATCH"].includes(request.method)) return new Response("Method not allowed", { status: 405 });
+  if (!["GET", "POST", "PATCH", "DELETE"].includes(request.method)) return new Response("Method not allowed", { status: 405 });
   if (request.method !== "GET" && request.headers.get("origin") !== url.origin) {
     return new Response("Invalid origin", { status: 403 });
   }
@@ -16,7 +16,12 @@ export default defineHandler(async (event) => {
   const path = event.context.params?.path ?? "";
   const readPath = /^(uploads|config|evaluation-datasets(?:\/[A-Za-z0-9_.-]+\/export)?|guardrail-instances|targets(?:\/[A-Za-z0-9_.-]+\/(?:config|runs))?|environments(?:\/[A-Za-z0-9_.-]+(?:\/versions\/[1-9][0-9]*)?)?|runs(?:\/eval-[a-z0-9-]+)?|datasets(?:\/[A-Za-z0-9_.-]+(?:\/versions\/[1-9][0-9]*)?)?|experiments\/[A-Za-z0-9_.-]+(?:\/samples)?|traces|scores)$/;
   const writePath = /^targets\/[A-Za-z0-9_.-]+\/(?:config|configuration|runs|run-comparison|benchmark-upload)$|^environments\/[A-Za-z0-9_.-]+$|^evaluation-datasets\/[A-Za-z0-9_.-]+$|^uploads$|^datasets\/[A-Za-z0-9_.-]+$|^runs$/;
-  if (!(request.method === "GET" ? readPath : writePath).test(path)) return new Response("Not found", { status: 404 });
+  const managedRead = /^(?:agent-runtime-profiles|targets\/[A-Za-z0-9_.-]+(?:\/versions|\/instance(?:\/logs)?|\/debug\/conversations(?:\/chat-[a-f0-9]{32}(?:\/turns\/[a-f0-9]{32})?)?)?)$/;
+  const managedWrite = /^targets\/[A-Za-z0-9_.-]+(?:\/instance(?:\/invoke)?|\/debug\/conversations(?:\/chat-[a-f0-9]{32}\/messages)?)?$/;
+  const allowed = request.method === 'DELETE' ? /^targets\/[A-Za-z0-9_.-]+\/instance$/.test(path)
+    : request.method === 'GET' ? readPath.test(path) || managedRead.test(path)
+    : writePath.test(path) || (request.method === 'POST' && managedWrite.test(path));
+  if (!allowed) return new Response("Not found", { status: 404 });
   if (request.method === "PATCH" && !/^environments\/[A-Za-z0-9_.-]+$/.test(path)) return new Response("Method not allowed", {status:405});
   const token = process.env.EVAL_TRIGGER_TOKEN;
   if (!token) return Response.json({ detail: "Evaluation backend is not configured" }, { status: 503 });
@@ -37,7 +42,7 @@ export default defineHandler(async (event) => {
       headers: { Authorization: `Bearer ${token}`, "Content-Type": binaryUpload ? "application/octet-stream" : "application/json", "X-Project-ID": projectId,
         ...(path === "uploads" ? {"X-Upload-Filename": request.headers.get("x-upload-filename") ?? ""} : {}),
         "Idempotency-Key": request.headers.get("idempotency-key") ?? "" },
-      ...(body === undefined ? {} : {body}), signal: AbortSignal.timeout(30000),
+      ...(body === undefined ? {} : {body}), signal: AbortSignal.timeout(path.endsWith('/messages') || path.endsWith('/invoke') ? 330000 : 30000),
     });
     if (request.method === "GET" && path.endsWith("/export") && response.ok) {
       return new Response(response.body, { headers: {
