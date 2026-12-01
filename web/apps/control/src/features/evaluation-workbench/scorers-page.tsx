@@ -1,5 +1,6 @@
 import {executionApi} from "./remote";
 import {useCurrentProjectId} from "@/hooks/use-project";
+import {resourceType, TargetTypeBadge, TargetTypeFilter, TargetTypeSelect, useTargetTypes, type TargetType, type TypeFilter} from './target-types';
 import {DeleteResource} from './delete-resource';
 import {ExecutionEditor,defaultExecution} from "./execution-editor";
 import {aspectLabels} from "./criteria";
@@ -38,15 +39,19 @@ const scorerTypeLabels = {
   DECISION: "Decision model (mock)",
 };
 
-export function ScorersPage() {
+export function ScorersPage({agentWorkspace=false}:{agentWorkspace?:boolean} = {}) {
   const { state, saveScorer } = useWorkbench();
   const [pageError,setPageError]=useState("");
   const [editing, setEditing] = useState<Scorer | null>(null);
   const [filter, setFilter] = useState("All evaluators");
   const [aspect,setAspect]=useState("ALL");
   const [query, setQuery] = useState("");
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
+  const {tags, ready, error, saveType} = useTargetTypes(useCurrentProjectId(), agentWorkspace);
+  const typeOf = (id: string) => resourceType(tags, 'evaluators', id);
   const scorers = state.scorers.filter(
     (s) =>
+      (agentWorkspace ? (typeFilter === 'all' || typeOf(s.id) === typeFilter) : typeOf(s.id) === 'guardrail') &&
       (filter === "All evaluators" ||
         (filter === "Built-in"
           ? s.source === "BUILT_IN"
@@ -60,6 +65,7 @@ export function ScorersPage() {
       description="Choose an aspect, configure a scoring method, then test and publish."
       action={
         <Button
+          disabled={!ready}
           onClick={() =>
             setEditing({
               id: uid("sc"),
@@ -82,7 +88,7 @@ export function ScorersPage() {
         </Button>
       }
     >
-      <ErrorText message={pageError}/>
+      <ErrorText message={pageError || error}/>
       <div className="flex flex-wrap items-center justify-between gap-4">
         <Tabs
           items={["All evaluators", "Built-in", "Custom"]}
@@ -98,10 +104,13 @@ export function ScorersPage() {
         />
       </div>
       <Field label="Filter by aspect"><Select value={aspect} onChange={e=>setAspect(e.target.value)}><option value="ALL">All aspects</option>{Object.entries(aspectLabels).map(([id,label])=><option key={id} value={id}>{label}</option>)}</Select></Field>
+      {agentWorkspace && <TargetTypeFilter value={typeFilter} onChange={setTypeFilter}/>}
+      {!ready && !error && <p role="status">Loading target types…</p>}
       <Table>
         <thead>
           <tr>
             <th>Evaluator</th>
+            {agentWorkspace && <th>Target type</th>}
             <th>Aspect</th>
             <th>Type</th>
             <th>Published</th>
@@ -112,7 +121,7 @@ export function ScorersPage() {
           </tr>
         </thead>
         <tbody>
-          {scorers.map((s) => (
+          {ready && scorers.map((s) => (
             <tr key={s.id}>
               <td>
                 <div className="flex items-center gap-3">
@@ -135,6 +144,7 @@ export function ScorersPage() {
                   </div>
                 </div>
               </td>
+              {agentWorkspace && <td><TargetTypeBadge type={typeOf(s.id)}/></td>}
               <td><Pill>{s.draft.criteria?aspectLabels[s.draft.criteria.aspect]:"Unspecified"}</Pill></td>              <td>
                 {scorerTypeLabels[s.draft.kind]}
               </td>
@@ -165,9 +175,9 @@ export function ScorersPage() {
               </td>
             </tr>
           ))}
-          {!scorers.length && (
+          {ready && !scorers.length && (
             <tr>
-              <td colSpan={8} className="text-center text-muted-foreground">
+              <td colSpan={agentWorkspace ? 9 : 8} className="text-center text-muted-foreground">
                 No evaluators match this filter.
               </td>
             </tr>
@@ -177,8 +187,10 @@ export function ScorersPage() {
       {editing && (
         <ScorerEditor
           initial={editing}
+          targetType={state.scorers.some(item=>item.id===editing.id) ? typeOf(editing.id) : 'agent'}
+          onSaveType={agentWorkspace ? type=>saveType('evaluators', editing.id, type) : undefined}
           onClose={() => setEditing(null)}
-          onSave={async (scorer) => { await saveScorer(scorer); setEditing(null); }}
+          onSave={saveScorer}
         />
       )}
     </Frame>
@@ -194,13 +206,18 @@ function ScorerEditor({
   initial,
   onSave,
   onClose,
+  targetType,
+  onSaveType,
 }: {
   initial: Scorer;
-  onSave(s: Scorer): Promise<void>;
+  onSave(s: Scorer): Promise<Scorer>;
   onClose(): void;
+  targetType: TargetType;
+  onSaveType: ((type: TargetType) => Promise<void>) | undefined;
 }) {
   const { state } = useWorkbench();
   const [scorer, setScorer] = useState(() => clone(initial));
+  const [type, setType] = useState(targetType);
   const [tab, setTab] = useState("Definition");
   const [error, setError] = useState("");
   const [sample, setSample] = useState(
@@ -242,7 +259,10 @@ function ScorerEditor({
       if(publish && !draft.execution) throw new Error("Configure an execution engine before publishing.");
       if(!draft.criteria)draft.criteria={aspect:'custom',subject:'Target output',expectation:'Configured check passes',requirements:'Use executable configuration',evidence:'Configured inputs'};
       const updated={...scorer,draft};
-      await onSave(publish ? publishScorer(updated) : updated);
+      const saved = await onSave(publish ? publishScorer(updated) : updated);
+      setScorer(saved);
+      await onSaveType?.(type);
+      onClose();
     } catch (e) {
       setError((e as Error).message);
     } finally {setSaving(false);}
@@ -270,6 +290,7 @@ function ScorerEditor({
       />
       {tab === "Definition" && (
         <div className="grid gap-3 sm:grid-cols-2">
+          {onSaveType && <TargetTypeSelect value={type} {...(!readonly ? {onChange:setType} : {})}/>}
           <Field label="Name *">
             <Input
               disabled={readonly}

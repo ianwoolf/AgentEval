@@ -89,7 +89,7 @@ export function EvaluationDatasetsPage() {
         </Fragment>;
       })}</tbody>
     </Table>:<Empty>Create a dataset before configuring an evaluation.</Empty>}
-    {editing!==undefined&&<EvaluationDatasetEditor initial={editing??undefined} onClose={()=>setEditing(undefined)} onSaved={saved=>{
+    {editing!==undefined&&<EvaluationDatasetEditor {...(editing ? {initial:editing} : {})} onClose={()=>setEditing(undefined)} onSaved={saved=>{
       setDatasets(items=>[...items.filter(item=>item.id!==saved.id),saved].sort((a,b)=>a.name.localeCompare(b.name)));
       setState(state=>({...state,targets:state.targets.map(target=>target.evaluation_dataset?.id===saved.id
         ? {...target,evaluation_dataset:saved}:target)}));

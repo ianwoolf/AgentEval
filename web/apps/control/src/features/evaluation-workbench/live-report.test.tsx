@@ -36,6 +36,30 @@ it('filters Agent and Guardrail reports independently of the run ID', async () =
  expect(screen.getByText('Refund Agent report')).toBeTruthy();
  expect(screen.getByText('Guardrail report')).toBeTruthy();
 });
+it('scopes the report catalog, target filter and direct report links to the workspace mode', () => {
+ setup();
+ const run = store.evaluations[0]!;
+ const guardrail = {...run.snapshot.target, id:'guardrail', name:'Safety filter', kind:'GUARDRAIL' as const};
+ const agent = {...run.snapshot.target, id:'agent', name:'Refund assistant', kind:'AGENT' as const};
+ store.targets = [guardrail, agent];
+ store.evaluations = [
+  {...run, id:'agent-run', name:'Agent report', snapshot:{...run.snapshot,target:agent}},
+  {...run, id:'guardrail-run', name:'Guardrail report', snapshot:{...run.snapshot,target:guardrail}},
+ ];
+ const onSelect = vi.fn();
+ const view = render(<ReportsPage mode="guardrail" evaluationId="" onSelect={onSelect}/>);
+ expect(screen.queryByLabelText('Report type')).toBeNull();
+ expect(screen.getByText('Guardrail report')).toBeTruthy();
+ expect(screen.queryByText('Agent report')).toBeNull();
+ expect(screen.queryByRole('option',{name:'Refund assistant'})).toBeNull();
+ view.rerender(<ReportsPage mode="guardrail" evaluationId="agent-run" onSelect={onSelect}/>);
+ expect(screen.getByRole('heading',{name:'Report unavailable'})).toBeTruthy();
+ view.rerender(<ReportsPage mode="agent" evaluationId="" onSelect={onSelect}/>);
+ expect(screen.getByText('Agent report')).toBeTruthy();
+ expect(screen.queryByText('Guardrail report')).toBeNull();
+ expect(screen.queryByRole('option',{name:'Safety filter'})).toBeNull();
+ store.targets = [];
+});
 it('lists a concurrency group once and finds it by any member run ID', async () => {
  setup();
  const single = store.evaluations[0]!;

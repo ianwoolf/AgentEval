@@ -32,15 +32,14 @@ export function EvalPage() {
   const { state, setState } = useWorkbench();
   const projectId = useCurrentProjectId();
   const [filter, setFilter] = useState("ALL");
-  const [targetType, setTargetType] = useState("GUARDRAIL");
   const [provider, setProvider] = useState("ALL");
   const [configTargetId, setConfigTargetId] = useState<string | null>(null);
   const [selectedTargetId, setSelectedTargetId] = useState<string | null>(null);
   const [historyTargetId, setHistoryTargetId] = useState<string | null>(null);
   const [editingTarget, setEditingTarget] = useState<Target | null>(null);
   const [creatingTarget, setCreatingTarget] = useState(false);
-  const targets = state.targets.filter((target) => target.kind === targetType &&
-    (targetType !== "GUARDRAIL" || provider === "ALL" || target.provider === provider));
+  const targets = state.targets.filter(target => target.kind === 'GUARDRAIL' &&
+    (provider === 'ALL' || target.provider === provider));
   const runs = state.evaluations.filter(
     (e) => (!historyTargetId || e.snapshot.target.id === historyTargetId) &&
       (filter === "ALL" || e.status === filter),
@@ -49,32 +48,24 @@ export function EvalPage() {
     <Frame
       title="Evaluation"
       description="Choose a target, run an evaluation, then review its results."
-      action={<a className="rounded border px-3 py-2 text-sm" href={`/${projectId}/evaluation/targets`}>Manage targets</a>}
     >
       <div className="flex items-end justify-between gap-4">
-        <Field label="Target type">
-          <Select value={targetType} onChange={(e) => setTargetType(e.target.value)}>
-            <option value="GUARDRAIL">Guardrail</option>
-            <option value="AGENT">Agent / Workflow</option>
-          </Select>
-        </Field>
-        {targetType === "GUARDRAIL" && <Field label="Provider">
+        <Field label="Provider">
           <Select value={provider} onChange={e=>setProvider(e.target.value)}>
             <option value="ALL">All providers</option>
             <option value="f5">F5</option>
             <option value="nemo guardrail">NeMo Guardrail</option>
           </Select>
-        </Field>}
+        </Field>
         <p className="text-sm text-muted-foreground">{targets.length} target{targets.length === 1 ? "" : "s"}</p>
       </div>
       <Table>
-        <thead><tr><th>Target</th><th>Type</th><th>Run target</th><th>Version</th><th>Configuration</th><th>Actions</th></tr></thead>
+        <thead><tr><th>Target</th><th>Run target</th><th>Version</th><th>Configuration</th><th>Actions</th></tr></thead>
         <tbody>
           {targets.map((target) => (
             <tr key={target.id}>
               <td><div className="flex items-center gap-3">{target.kind === "GUARDRAIL" && <ShieldCheck className="size-5 text-primary" />}<div><p className="font-medium">{target.name}</p><p className="mt-1 font-mono text-xs text-muted-foreground">{target.id}</p></div></div></td>
-              <td><Pill>{target.kind === "AGENT" ? ({http:"HTTP Agent", hermes:"Hermes", a2a:"A2A"})[target.protocol ?? "http"] : "Guardrail"}</Pill></td>
-              <td>{target.kind === "AGENT" ? "Registered endpoint" : "Select in Trigger"}</td>
+              <td>Select in Trigger</td>
               <td>v{target.version}</td>
               <td className="max-w-md text-xs text-muted-foreground">{target.evaluation_dataset
                 ? <><span className="font-medium text-foreground">{target.evaluation_dataset.name}</span> · {target.evaluation_dataset.benchmarks.length} benchmarks</>
@@ -150,7 +141,7 @@ export function EvalPage() {
                 <td>
                   <p>{run.snapshot.target.name}</p>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    {run.snapshot.target.kind} · v{run.snapshot.target.version}
+                    v{run.snapshot.target.version}
                   </p>
                 </td>
                 <td>

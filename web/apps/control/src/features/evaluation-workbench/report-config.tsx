@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Box, Database, Crosshair, ChevronRight } from "lucide-react";
 import type { EvaluationSnapshot } from "./contracts";
-import { JsonPreview, Modal, Pill } from "./ui";
+import { JsonPreview, Modal } from "./ui";
 
 function Details({
   title,
@@ -36,7 +36,7 @@ export function ReportConfig({ snapshot }: { snapshot: EvaluationSnapshot }) {
       icon: Crosshair,
       label: "Target",
       name: target.name,
-      detail: `${target.kind} · v${target.version}`,
+      detail: `v${target.version}`,
       extra: target.id,
     },
     {
@@ -108,7 +108,6 @@ export function ReportConfig({ snapshot }: { snapshot: EvaluationSnapshot }) {
                 items={[
                   ["Name", target.name],
                   ["Target ID", target.id],
-                  ["Kind", <Pill key="kind">{target.kind}</Pill>],
                   ["Version", `v${target.version}`],
                 ]}
               />

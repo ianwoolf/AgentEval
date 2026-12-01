@@ -18,9 +18,11 @@ export default defineHandler(async (event) => {
   const writePath = /^targets\/[A-Za-z0-9_.-]+\/(?:config|configuration|runs|run-comparison|benchmark-upload)$|^environments\/[A-Za-z0-9_.-]+$|^evaluation-datasets\/[A-Za-z0-9_.-]+$|^uploads$|^datasets\/[A-Za-z0-9_.-]+$|^runs$/;
   const managedRead = /^(?:agent-runtime-profiles|targets\/[A-Za-z0-9_.-]+(?:\/versions|\/instance(?:\/logs)?|\/debug\/conversations(?:\/chat-[a-f0-9]{32}(?:\/turns\/[a-f0-9]{32})?)?)?)$/;
   const managedWrite = /^targets\/[A-Za-z0-9_.-]+(?:\/instance(?:\/invoke)?|\/debug\/conversations(?:\/chat-[a-f0-9]{32}\/messages)?)?$/;
+  const agentRead = /^agent-v2\/(?:configurations|datasets|target-types|catalog\/(?:targets|benchmarks|evaluators|environments))$/;
+  const agentWrite = /^agent-v2\/(?:configurations\/[A-Za-z0-9_.-]+|datasets\/[A-Za-z0-9_.-]+(?:\/runs)?|target-types\/(?:benchmarks|evaluators)\/[A-Za-z0-9_.-]+)$/;
   const allowed = request.method === 'DELETE' ? /^targets\/[A-Za-z0-9_.-]+\/instance$/.test(path)
-    : request.method === 'GET' ? readPath.test(path) || managedRead.test(path)
-    : writePath.test(path) || (request.method === 'POST' && managedWrite.test(path));
+    : request.method === 'GET' ? readPath.test(path) || managedRead.test(path) || agentRead.test(path)
+    : writePath.test(path) || (request.method === 'POST' && (managedWrite.test(path) || agentWrite.test(path)));
   if (!allowed) return new Response("Not found", { status: 404 });
   if (request.method === "PATCH" && !/^environments\/[A-Za-z0-9_.-]+$/.test(path)) return new Response("Method not allowed", {status:405});
   const token = process.env.EVAL_TRIGGER_TOKEN;

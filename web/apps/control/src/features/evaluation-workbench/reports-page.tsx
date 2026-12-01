@@ -49,33 +49,43 @@ function compareRunOrder(a: Evaluation, b: Evaluation) {
     (b.remote?.group_index ?? b.remote?.serial_index ?? b.remote?.concurrency ?? 0);
 }
 
+export type ReportMode = 'guardrail' | 'agent';
+
+export function reportModeOf(evaluation: Evaluation): ReportMode {
+  return evaluation.remote?.execution_mode === 'guardrail' || evaluation.snapshot.target.kind === 'GUARDRAIL'
+    ? 'guardrail' : 'agent';
+}
+
 export function ReportsPage({
   evaluationId,
   onSelect,
+  mode,
 }: {
   evaluationId: string;
   onSelect(id: string): void;
+  mode?: ReportMode;
 }) {
   const { state } = useWorkbench();
   const [idQuery, setIdQuery] = useState("");
   const [targetId, setTargetId] = useState("ALL");
   const [reportType, setReportType] = useState("ALL");
   const [comparison, setComparison] = useState<{source:string;reference:string}>();
-  const run = state.evaluations.find((e) => e.id === evaluationId);
+  const catalog = mode ? state.evaluations.filter(evaluation => reportModeOf(evaluation) === mode) : state.evaluations;
+  const run = catalog.find((e) => e.id === evaluationId);
   const groupId = run?.remote?.concurrency_group ?? evaluationId;
-  const group = groupId ? state.evaluations.filter(e => e.remote?.concurrency_group === groupId).sort(compareRunOrder) : [];
+  const group = groupId ? catalog.filter(e => e.remote?.concurrency_group === groupId).sort(compareRunOrder) : [];
   const applyComparison = (source: Evaluation, reference: Evaluation) => {
     setComparison({source:source.id,reference:reference.remote!.experiment_id});
     onSelect(source.id);
   };
   if (!run && group.length) {
-    return <GroupReport key={groupId} runs={group} catalog={state.evaluations}
+    return <GroupReport key={groupId} runs={group} catalog={catalog}
       onBack={()=>onSelect("")} onOpenRun={id=>{setComparison(undefined);onSelect(id);}} onCompare={applyComparison}/>;
   }
   if (evaluationId && run?.remote) {
     return <LiveReport key={run.id} run={run} onBack={() => onSelect(run.remote?.concurrency_group ?? "")}
       comparedReport={comparison?.source === run.id ? comparison.reference : ""}
-      compareControl={<CompareRuns sources={group.length ? group : [run]} current={run} catalog={state.evaluations}
+      compareControl={<CompareRuns sources={group.length ? group : [run]} current={run} catalog={catalog}
         active={comparison?.source === run.id} onClear={()=>setComparison(undefined)} onApply={applyComparison}/>}/>;
   }
   if (evaluationId)
@@ -95,9 +105,8 @@ export function ReportsPage({
       </Frame>
     );
   const groups = new Map<string, Evaluation[]>();
-  for (const evaluation of state.evaluations) {
-    const kind = evaluation.remote?.execution_mode === "guardrail" ? "GUARDRAIL" : evaluation.snapshot.target.kind;
-    if (reportType !== "ALL" && kind !== reportType) continue;
+  for (const evaluation of catalog) {
+    if (!mode && reportType !== "ALL" && reportModeOf(evaluation).toUpperCase() !== reportType) continue;
     if (targetId !== "ALL" && evaluation.snapshot.target.id !== targetId) continue;
     const groupId = evaluation.remote?.concurrency_group;
     const key = groupId ? `group:${groupId}` : `run:${evaluation.id}`;
@@ -107,14 +116,14 @@ export function ReportsPage({
   }
   const query = idQuery.trim();
   const reports = Array.from(groups.values()).filter(members =>
-    !query || members[0].remote?.concurrency_group === query || members.some(member => member.id === query),
+    !query || members[0]?.remote?.concurrency_group === query || members.some(member => member.id === query),
   );
   return (
     <Frame
       title="Reports"
       description="Find an evaluation, inspect individual samples and trace every score back to its configuration."
     >
-      <div className="grid gap-4 rounded-xl border bg-card p-5 sm:grid-cols-3">
+      <div className={`grid gap-4 rounded-xl border bg-card p-5 ${mode ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
         <Field
           label="Evaluation ID"
           hint="Exact match by run ID or comparison group ID."
@@ -125,22 +134,22 @@ export function ReportsPage({
             onChange={(e) => setIdQuery(e.target.value)}
           />
         </Field>
-        <Field label="Report type">
+        {!mode && <Field label="Report type">
           <Select value={reportType} onChange={(e) => setReportType(e.target.value)}>
             <option value="ALL">All report types</option>
             <option value="GUARDRAIL">Guardrail</option>
             <option value="AGENT">Agent</option>
           </Select>
-        </Field>
+        </Field>}
         <Field label="Test target">
           <Select
             value={targetId}
             onChange={(e) => setTargetId(e.target.value)}
           >
             <option value="ALL">All targets</option>
-            {state.targets.map((t) => (
+            {state.targets.filter(t => !mode || t.kind.toLowerCase() === mode).map((t) => (
               <option key={t.id} value={t.id}>
-                {t.name} · {t.kind}
+                {t.name}{!mode && ` · ${t.kind}`}
               </option>
             ))}
           </Select>
@@ -162,6 +171,7 @@ export function ReportsPage({
             {reports.map((members) => {
               const ordered = members.sort(compareRunOrder);
               const e = ordered[0];
+              if (!e) return null;
               const groupId = e.remote?.concurrency_group;
               const openId = ordered.find(member => member.id === query)?.id ?? groupId ?? e.id;
               const finished = ordered.filter(member => member.status !== "RUNNING").length;
@@ -201,7 +211,7 @@ export function ReportsPage({
                 <td>
                   {e.snapshot.target.name}
                   <p className="mt-1 text-xs text-muted-foreground">
-                    {e.snapshot.target.kind} · v{e.snapshot.target.version}
+                    {!mode && `${e.snapshot.target.kind} · `}v{e.snapshot.target.version}
                   </p>
                 </td>
                 <td>
@@ -284,7 +294,7 @@ export function ReportDetail({
   return (
     <Frame
       title={run.name}
-      description={`${run.snapshot.target.name} · ${run.snapshot.target.kind} v${run.snapshot.target.version}`}
+      description={`${run.snapshot.target.name} · v${run.snapshot.target.version}`}
       action={
         <Button
           variant="outline"

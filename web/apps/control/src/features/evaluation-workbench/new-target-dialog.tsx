@@ -48,7 +48,6 @@ export function NewTargetDialog({ initial, onClose, onCreated }: { initial?: Tar
       </Field>
       <Field label="Target ID (Guardrail) *" hint="The actual Guardrail connection ID, e.g. mock-guardrail. It can be shared by multiple evaluation configurations."><Input required pattern="[A-Za-z0-9][A-Za-z0-9_.-]{0,127}" value={guardrailId} disabled={busy} onChange={e=>setGuardrailId(e.target.value)} /></Field>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Target type"><Select value="GUARDRAIL" disabled><option value="GUARDRAIL">Guardrail</option></Select></Field>
         <Field label="Provider"><Select value={provider} disabled={busy} onChange={e=>setProvider(e.target.value as typeof provider)}>
           <option value="nemo guardrail">NeMo Guardrail</option><option value="f5">F5</option>
           {initial?.provider && !["f5", "nemo guardrail"].includes(initial.provider) && <option value={initial.provider}>{initial.provider}</option>}

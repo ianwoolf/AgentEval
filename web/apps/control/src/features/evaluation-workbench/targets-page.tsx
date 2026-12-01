@@ -58,8 +58,8 @@ export function TargetsPage(){
   const info=await executionApi<Instance>(project,path,kind==='start'?send({version:selected.version}):{method:'DELETE'});setInstance(info);
  }catch(e){setError((e as Error).message);}finally{setBusy(false);}}
  const field=(key:keyof AgentConfiguration,value:string|number)=>setCfg(c=>({...c,[key]:value}));
- return <Frame title="Target" description="Manage the Agent, its versioned configuration and standalone runtime. Evaluation settings live in Evaluation."
- action={<Button onClick={()=>choose(null)}>New target</Button>}>
+ const newTargetButton=<Button onClick={()=>choose(null)}>New target</Button>;
+ const content=<>
  <ErrorText message={error}/>{notice&&<p role="status" className="text-sm text-emerald-700">{notice}</p>}
  <div className="grid gap-4 lg:grid-cols-[280px_1fr]">
  <aside className="space-y-2"><Input aria-label="Search targets" placeholder="Search targets…" value={search} onChange={e=>setSearch(e.target.value)}/>
@@ -89,5 +89,6 @@ export function TargetsPage(){
  <details className="rounded border p-3"><summary className="cursor-pointer text-sm font-medium">Runtime logs</summary><pre className="mt-2 h-64 overflow-auto whitespace-pre-wrap rounded bg-muted p-3 text-xs">{logs||'No runtime logs yet.'}</pre></details>
  </>}</div>}
  {tab==='Versions'&&<div className="mt-3 max-h-[60vh] space-y-2 overflow-auto">{versions.slice().reverse().map(v=><details key={v.version} className="rounded border p-3"><summary className="cursor-pointer text-sm">Target v{v.version} · {v.agent_config?`${v.agent_config.agent_id} @ ${v.agent_config.agent_version}`:'External identity'}{v.version===selected?.version?' · Current':''}</summary><pre className="mt-2 overflow-auto whitespace-pre-wrap text-xs">{JSON.stringify(v,null,2)}</pre></details>)}</div>}
- </>}</section></div></Frame>;
+ </>}</section></div></>;
+ return <Frame title="Target" description="Manage Agent configuration and standalone runtime." action={newTargetButton}>{content}</Frame>;
 }

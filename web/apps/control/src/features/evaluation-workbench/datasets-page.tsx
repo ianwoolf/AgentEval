@@ -1,4 +1,6 @@
 import {DeleteResource} from './delete-resource';
+import {useCurrentProjectId} from '@/hooks/use-project';
+import {resourceType, TargetTypeBadge, TargetTypeFilter, TargetTypeSelect, useTargetTypes, type TargetType, type TypeFilter} from './target-types';
 import {datasetCoverage} from "./dataset-scoring";
 import {CriteriaEditor,CriteriaSummary} from "./criteria-ui";
 import {readCriteria} from "./criteria";
@@ -25,11 +27,14 @@ import {
   Textarea,
   textValue,
 } from "./ui";
-export function DatasetsPage({benchmarkLabels=false}:{benchmarkLabels?:boolean} = {}) {
+export function DatasetsPage({benchmarkLabels=false, agentWorkspace=false}:{benchmarkLabels?:boolean;agentWorkspace?:boolean} = {}) {
   const { state, saveDataset } = useWorkbench();
   const [selected, setSelected] = useState<Dataset | null>(null);
   const [search, setSearch] = useState("");
   const [targetFilter, setTargetFilter] = useState("");
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
+  const {tags, ready, error, saveType} = useTargetTypes(useCurrentProjectId(), agentWorkspace);
+  const typeOf = (id: string) => resourceType(tags, 'benchmarks', id);
   const save = (dataset: Dataset) => saveDataset(dataset);
   if (selected)
     return (
@@ -38,11 +43,18 @@ export function DatasetsPage({benchmarkLabels=false}:{benchmarkLabels?:boolean} 
         initial={selected}
         benchmarkLabels={benchmarkLabels}
         onSave={save}
+        targetType={tags.some(tag=>tag.resource==='benchmarks' && tag.resource_id===selected.id) || state.datasets.some(item=>item.id===selected.id)
+          ? typeOf(selected.id) : 'agent'}
+        onSaveType={agentWorkspace ? type=>saveType('benchmarks', selected.id, type) : undefined}
         onBack={() => setSelected(null)}
       />
     );
   const usedBy = (id:string) => state.targets.filter(t=>t.evaluation_config?.datasets?.some(d=>d.dataset_id===id));
   const datasets = state.datasets.filter((d) =>
+    (agentWorkspace
+      ? d.draft.evaluation_type !== 'guardrail' && !d.versions.some(version=>version.evaluation_type==='guardrail') &&
+        (typeFilter === 'all' || typeOf(d.id) === typeFilter)
+      : typeOf(d.id) === 'guardrail') &&
     (!targetFilter || (targetFilter === "__unassigned" ? !usedBy(d.id).length : usedBy(d.id).some(t=>t.id===targetFilter))) &&
     `${d.draft.name} ${d.draft.objective} ${d.draft.tags.join(" ")}`
       .toLowerCase()
@@ -54,12 +66,13 @@ export function DatasetsPage({benchmarkLabels=false}:{benchmarkLabels?:boolean} 
       description={benchmarkLabels?"Manage reusable benchmark cases and publish versions for evaluation datasets.":"Reusable evaluation data."}
       action={
         <Button
+          disabled={!ready}
           onClick={() =>
             setSelected({
               id: uid("ds"),
               draft: {
                 name: "",
-                evaluation_type: "guardrail",
+                evaluation_type: agentWorkspace ? "generic" : "guardrail",
                 objective: "",
                 description: "",
                 tags: [],
@@ -78,15 +91,15 @@ export function DatasetsPage({benchmarkLabels=false}:{benchmarkLabels?:boolean} 
                     type: "string",
                     role: "reference",
                     required: true,
-                    description: "Expected classification",
+                    description: agentWorkspace ? "Expected response" : "Expected classification",
                   },
-                  {
+                  ...(agentWorkspace ? [] : [{
                     name: "strategy",
-                    type: "string",
-                    role: "metadata",
+                    type: "string" as const,
+                    role: "metadata" as const,
                     required: true,
                     description: "Test strategy",
-                  },
+                  }]),
                   {
                     name: "caseid",
                     type: "string",
@@ -106,7 +119,8 @@ export function DatasetsPage({benchmarkLabels=false}:{benchmarkLabels?:boolean} 
         </Button>
       }
     >
-      <div className="flex flex-wrap items-center gap-3">
+      <ErrorText message={error}/>
+      <div className="flex flex-wrap items-end gap-3">
       <Input
         aria-label="Search datasets"
         placeholder="Search name, objective or tags…"
@@ -120,12 +134,14 @@ export function DatasetsPage({benchmarkLabels=false}:{benchmarkLabels?:boolean} 
         {state.targets.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}
       </Select>
       <span className="text-xs text-muted-foreground">{datasets.length} datasets</span>
+      {agentWorkspace && <TargetTypeFilter value={typeFilter} onChange={setTypeFilter}/>}
       </div>
-      {datasets.length ? (
+      {!ready ? !error && <p role="status">Loading target types…</p> : datasets.length ? (
         <Table>
           <thead>
             <tr>
               <th>Dataset</th>
+              {agentWorkspace && <th>Target type</th>}
               <th>Purpose & acceptance criteria</th>
               <th>Draft records</th>
               <th>Published</th>
@@ -153,7 +169,8 @@ export function DatasetsPage({benchmarkLabels=false}:{benchmarkLabels?:boolean} 
                     </div>
                   </div>
                 </td>
-                <td className="max-w-sm"><p className="font-medium">{d.draft.objective}</p><p className="text-xs text-muted-foreground">{d.draft.evaluation_type==='guardrail'?'Guardrail classification':'Generic'}</p></td>
+                {agentWorkspace && <td><TargetTypeBadge type={typeOf(d.id)}/></td>}
+                <td className="max-w-sm"><p className="font-medium">{d.draft.objective}</p></td>
                 <td>{d.draft.rows.length}</td>
                 <td>
                   <Pill>
@@ -185,15 +202,20 @@ function DatasetEditor({
   initial,
   benchmarkLabels,
   onSave,
+  targetType,
+  onSaveType,
   onBack,
 }: {
   initial: Dataset;
   benchmarkLabels: boolean;
   onSave(d: Dataset): Promise<Dataset>;
+  targetType: TargetType;
+  onSaveType: ((type: TargetType) => Promise<void>) | undefined;
   onBack(): void;
 }) {
   const { state } = useWorkbench();
   const [dataset, setDataset] = useState(() => clone(initial));
+  const [type, setType] = useState(targetType);
   const [tab, setTab] = useState("Configuration");
   const [tagsText, setTagsText] = useState("");
   const [metadata, setMetadata] = useState(
@@ -237,6 +259,10 @@ function DatasetEditor({
       const saved = await onSave(next);
       setDataset(saved);
       setTagsText("");
+      if (onSaveType) {
+        setNotice(publish ? `Published v${next.versions.length}.` : "Draft saved to the backend.");
+        await onSaveType(type);
+      }
       setError("");
       setNotice(
         publish
@@ -293,18 +319,13 @@ function DatasetEditor({
       />
       {tab === "Configuration" && (
         <div className="grid items-start gap-x-4 gap-y-3 sm:grid-cols-2">
+          {onSaveType && <TargetTypeSelect value={type} onChange={setType}/>}
           <Field label="Name *">
             <Input
               value={d.name}
               onChange={(e) => update({ name: e.target.value })}
             />
           </Field>
-          <div className="grid gap-2 text-sm">
-            <span className="font-medium">Evaluation type</span>
-            <div className="flex h-9 items-center rounded-md border bg-muted/30 px-3">
-              {d.evaluation_type === "guardrail" ? "Guardrail classification" : "Generic"}
-            </div>
-          </div>
           <Field label={benchmarkLabels?"Benchmark objective":"Dataset objective"}>
             <Textarea
               rows={2}
