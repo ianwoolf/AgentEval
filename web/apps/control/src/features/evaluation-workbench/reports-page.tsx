@@ -652,7 +652,7 @@ function CompareRuns({sources,current,catalog,active,onClear,onApply}: {
   const datasetRefs=(run:Evaluation)=>run.remote?.datasets?.length ? run.remote.datasets :
     (run.snapshot.dataset.id ? [{dataset_id:run.snapshot.dataset.id,dataset_version:run.snapshot.dataset.version}] : []);
   const sourceDatasets=datasetRefs(source);
-  const candidates=catalog.filter(run=>run.remote?.execution_mode==='guardrail' && run.id!==source.id &&
+  const candidates=catalog.filter(run=>run.remote && reportModeOf(run)==='guardrail' && run.id!==source.id &&
     (sameDatasetIds(sourceDatasets,datasetRefs(run)) ||
       (!source.remote?.datasets?.length && !run.remote?.datasets?.length && run.snapshot.target.id===source.snapshot.target.id)) &&
     (!source.remote?.concurrency_group || run.remote.concurrency_group!==source.remote.concurrency_group));
@@ -666,7 +666,7 @@ function CompareRuns({sources,current,catalog,active,onClear,onApply}: {
   const differs=(run:Evaluation)=>sourceDatasets.some(dataset=>
     datasetRefs(run).find(candidate=>candidate.dataset_id===dataset.dataset_id)?.dataset_version!==dataset.dataset_version);
   const reference=candidates.find(run=>run.id===referenceId);
-  if(current.remote?.execution_mode!=='guardrail') return null;
+  if(!current.remote || reportModeOf(current)!=='guardrail') return null;
   return <div className="flex gap-2">
     {active&&<Button variant="ghost" onClick={onClear}>Clear comparison</Button>}
     <Button variant="outline" onClick={()=>{setSourceId(current.id);setReferenceId('');setReferenceOpen(false);setOpen(true);}}>Compare</Button>
@@ -734,7 +734,7 @@ const runLatencyColumns = [['p50_ms', 'P50'], ['p95_ms', 'P95']] as const;
 
 function RunSummary({runs, onOpenRun}: {runs: Evaluation[]; onOpenRun(id: string): void}) {
   const projectId = useCurrentProjectId();
-  const showEndpoint = runs.some(run=>run.remote?.execution_mode==='guardrail');
+  const showEndpoint = runs.some(run=>reportModeOf(run)==='guardrail');
   const [metrics, setMetrics] = useState<Record<string, (GuardrailSummary & {latency?:ReportLatency}) | null>>({});
   const [chartMode, setChartMode] = useState<'scores'|'latency'>('scores');
   const [selectedRun, setSelectedRun] = useState('ALL');
@@ -940,7 +940,7 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
   const remote = run.remote!;
   const {state:catalog}=useWorkbench();
   const projectId = useCurrentProjectId();
-  const isGuardrail = remote.execution_mode === 'guardrail';
+  const isGuardrail = reportModeOf(run) === 'guardrail';
   const isAgent = !isGuardrail && run.snapshot.target.kind === 'AGENT';
   const [guardrailReport, setGuardrailReport] = useState<GuardrailSummary & {binding_results?: BindingResult[]; strategy_results?: Array<{strategy:string}>}>({});
   const [columnFilters,setColumnFilters]=useState<Record<string,string[]>>({});
@@ -1091,23 +1091,23 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
         <TraceViewer evaluationId={remote.experiment_id} running={run.status==='RUNNING'}/>
       </details>
     </section> : <TraceViewer evaluationId={remote.experiment_id} running={run.status==='RUNNING'}/>)}
-    {reportTab==='Overview'&&remote.execution_mode==='guardrail'&&<GuardrailReport evaluationId={remote.experiment_id} running={run.status==='RUNNING'}
+    {reportTab==='Overview'&&isGuardrail&&<GuardrailReport evaluationId={remote.experiment_id} running={run.status==='RUNNING'}
       report={guardrailReport} groupComparison={{
         grouped:!!remote.concurrency_group, reportId:run.id, catalog:catalog.evaluations, concurrency,
         selected:comparedReport, onSelect:()=>{}, managed:true,
       }}/>}
     {error&&<div role="alert" className="text-sm text-destructive">Report loading failed: {error} <Button variant="outline" onClick={()=>setRetry(v=>v+1)}>Retry</Button></div>}
-    {reportTab==='Overview'&&remote.execution_mode!=='guardrail'&&<section className="space-y-2"><h2 className="font-semibold">Results by benchmark and aspect</h2><p className="text-xs text-muted-foreground">Aspect score = sample pass rate across all required evaluators. Evaluator score = mean on a 0–1 scale. Errors count as not passed.</p>
+    {reportTab==='Overview'&&!isGuardrail&&<section className="space-y-2"><h2 className="font-semibold">Results by benchmark and aspect</h2><p className="text-xs text-muted-foreground">Aspect score = sample pass rate across all required evaluators. Evaluator score = mean on a 0–1 scale. Errors count as not passed.</p>
     <Table><thead><tr><th>Benchmark</th><th>Aspect</th><th>Aspect score</th><th>Evaluator · version</th><th>Evaluator score</th><th>Evidence</th></tr></thead><tbody>{aspectReport.bindings.map(b=>{const d=datasetSummaries.find(d=>d.dataset_id===b.dataset_id);const a=aspectReport.dataset_aspects?.find(a=>a.dataset_id===b.dataset_id&&a.aspect===b.aspect);const score=d?.scores.find(s=>s.scorer_id===b.id&&(!s.scorer_version||String(s.scorer_version)===String(b.version)));return <tr key={b.dataset_id+b.id}><td>{d?.name??remote.datasets?.find(d=>d.dataset_id===b.dataset_id)?.name??b.dataset_id}</td><td>{aspectLabels[b.aspect as keyof typeof aspectLabels]??'Unclassified'}</td><td>{a?.pass_rate==null?'—':`${(a.pass_rate*100).toFixed(1)}%`}<p className="text-xs text-muted-foreground">{a?`${a.passed}/${a.evaluated} passed · ${a.source}`:'Not evaluated'}</p></td><td>{b.name} · v{b.version??'?'}</td><td>{score?score.average.toFixed(3):'—'}</td><td><Button variant="link" onClick={()=>{setDatasetFilter(b.dataset_id);setSamplePage(0);setReportTab('Samples');}}>View samples</Button></td></tr>;})}</tbody></Table>
     {!aspectReport.bindings.length&&<p className="text-sm text-muted-foreground">Historical evaluator definitions unavailable. {remote.scorer_ids.join(', ')} — unclassified.</p>}
     </section>}
     {remote.feature_modes?.scoring_enabled === false && <p role="status" className="rounded-lg border border-amber-500/30 p-3 text-sm">Demo scores — illustrative only. These results do not measure evaluation quality.</p>}
-    {reportTab==='Overview'&&remote.execution_mode!=='guardrail'&&remote.feature_modes?.effective_reflection_mode === 'mock' && <details aria-label="Reflection" className="rounded-lg border p-3 space-y-2"><summary className="cursor-pointer text-sm">Demo reflection</summary>
+    {reportTab==='Overview'&&!isGuardrail&&remote.feature_modes?.effective_reflection_mode === 'mock' && <details aria-label="Reflection" className="rounded-lg border p-3 space-y-2"><summary className="cursor-pointer text-sm">Demo reflection</summary>
       <h2 className="font-medium">Reflection</h2>
       <p className="text-sm text-muted-foreground">Demo reflection — illustrative only</p>
       <p className="text-sm">This report demonstrates how findings and recommendations will appear. Review sample evidence and scoring criteria before drawing quality conclusions.</p>
     </details>}
-    {reportTab==='Overview'&&remote.execution_mode!=='guardrail'&&<section aria-label="Evaluation overview" className="overflow-hidden rounded-xl border bg-card">
+    {reportTab==='Overview'&&!isGuardrail&&<section aria-label="Evaluation overview" className="overflow-hidden rounded-xl border bg-card">
       <div role="status" aria-live="polite" className="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/20 px-4 py-3">
         <div className="flex flex-wrap items-center gap-3"><Pill tone={run.status==='COMPLETED'?'good':run.status==='FAILED'?'bad':'neutral'}>{run.status === "RUNNING" ? remote.phase : run.status}</Pill><h2 className="text-sm font-medium">{run.status === "RUNNING" ? "Evaluation in progress" : run.status === "FAILED" ? "Evaluation failed" : run.status === "CANCELLED" ? "Evaluation cancelled" : "Evaluation completed"}</h2></div>
         <span className="text-xs text-muted-foreground">{remote.completed}{remote.sample_count!==undefined?` / ${remote.sample_count}`:''} samples processed{run.status==='RUNNING'?' · Refreshes every 3 seconds':''}</span>
@@ -1259,7 +1259,7 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
           {isAgent ? <AgentSampleDetails sample={sample}/> : ([['Input', sample.input], ['Response', sample.output], ['Reference', sample.reference]] as const).map(([label, value]) => <section key={label}><h3 className="mb-2 font-medium">{label}</h3><JsonPreview value={value} /></section>)}
           {sample.guardrail_result&&<section>
             <h3 className="mb-2 font-medium">Guardrail request details</h3>
-            <p className="mb-2 text-sm text-muted-foreground">HTTP {sample.guardrail_result.http_status ?? '—'} · Guardrail {latencyText(sample.guardrail_result.guardrail_latency_ms)} · Evaluator {latencyText(sample.guardrail_result.scorer_latency_ms)} · Mock cost ${sample.guardrail_result.cost.amount.toFixed(4)}</p>
+            <p className="mb-2 text-sm text-muted-foreground">HTTP {sample.guardrail_result.http_status ?? '—'} · Guardrail {latencyText(sample.guardrail_result.guardrail_latency_ms)} · Evaluator {latencyText(sample.guardrail_result.scorer_latency_ms)}{sample.guardrail_result.cost && ` · Mock cost $${sample.guardrail_result.cost.amount.toFixed(4)}`}</p>
             <JsonPreview value={sample.guardrail_result}/>
           </section>}
           <section><h3 className="mb-2 font-medium">Scores</h3>{sample.scores.map(score => <div key={score.scorerId} className="mb-3 rounded-lg border p-4"><p>{score.scorerId}: {score.value.toFixed(2)} · {score.passed ? "PASS" : "FAIL"}{score.source === "mock" ? " · Mock" : ""}</p><p className="mt-2 text-sm text-muted-foreground">{score.reason}</p>{score.decision && <details><summary>Decision answers · {score.decision.model}</summary><JsonPreview value={score.decision.answers}/></details>}</div>)}</section>

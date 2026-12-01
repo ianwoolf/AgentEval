@@ -89,12 +89,14 @@ export interface Scorer {
   versions: ScorerVersion[];
 }
 export interface EvaluationDataset {
+  legacy_read_only?: boolean;
   id: string;
   evaluation_id?: string;
   revision?: string;
   name: string;
   benchmarks: Array<{
     benchmark_id: string;
+    legacy_evaluators?: Array<{scorer_id: string; scorer_version: string}>;
     benchmark_version: number;
     tab_name: string | null;
     evaluator: Omit<import("./remote").EvaluationBinding, "dataset_id" | "dataset_version"> | null;
@@ -155,9 +157,9 @@ export interface GuardrailRequestResult {
   guardrail_outcome?: string | null;
   reason?: string | null;
   http_status?: number;
-  guardrail_latency_ms: number;
-  scorer_latency_ms: number;
-  cost: { amount: number };
+  guardrail_latency_ms: number | null;
+  scorer_latency_ms?: number;
+  cost?: { amount: number };
   classifications: { binding_id: string; outcome: string; reason: string }[];
 }
 

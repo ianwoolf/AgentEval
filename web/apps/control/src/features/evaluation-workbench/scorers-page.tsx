@@ -46,6 +46,7 @@ export function ScorersPage({agentWorkspace=false}:{agentWorkspace?:boolean} = {
   const [filter, setFilter] = useState("All evaluators");
   const [aspect,setAspect]=useState("ALL");
   const [query, setQuery] = useState("");
+  const [engine, setEngine] = useState("ALL");
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
   const {tags, ready, error, saveType} = useTargetTypes(useCurrentProjectId(), agentWorkspace);
   const typeOf = (id: string) => resourceType(tags, 'evaluators', id);
@@ -57,7 +58,8 @@ export function ScorersPage({agentWorkspace=false}:{agentWorkspace?:boolean} = {
           ? s.source === "BUILT_IN"
           : s.source === "CUSTOM")) &&
       (aspect==="ALL" || s.draft.criteria?.aspect===aspect) &&
-      s.draft.name.toLowerCase().includes(query.toLowerCase()),
+      (engine === "ALL" || s.draft.kind === engine) &&
+      `${s.draft.name} ${s.id} ${scorerTypeLabels[s.draft.kind]}`.toLowerCase().includes(query.trim().toLowerCase()),
   );
   return (
     <Frame
@@ -104,6 +106,10 @@ export function ScorersPage({agentWorkspace=false}:{agentWorkspace?:boolean} = {
         />
       </div>
       <Field label="Filter by aspect"><Select value={aspect} onChange={e=>setAspect(e.target.value)}><option value="ALL">All aspects</option>{Object.entries(aspectLabels).map(([id,label])=><option key={id} value={id}>{label}</option>)}</Select></Field>
+      {!agentWorkspace&&<Field label="Filter by evaluator type"><Select value={engine} onChange={event=>setEngine(event.target.value)}>
+        <option value="ALL">All evaluator types</option>
+        {Object.entries(scorerTypeLabels).map(([id,label])=><option key={id} value={id}>{label}</option>)}
+      </Select></Field>}
       {agentWorkspace && <TargetTypeFilter value={typeFilter} onChange={setTypeFilter}/>}
       {!ready && !error && <p role="status">Loading target types…</p>}
       <Table>

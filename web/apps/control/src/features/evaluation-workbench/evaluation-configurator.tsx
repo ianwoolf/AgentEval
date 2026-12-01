@@ -20,21 +20,28 @@ export function EvaluationConfigurator({initial,onClose,onSaved}:{initial?:Targe
  const [registry,setRegistry]=useState<EndpointRegistry>({providers:[]});
  const [endpoint,setEndpoint]=useState<RunEndpoint|null>(null);
  const [busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState('');
- const environments=state.environments.flatMap(e=>e.versions.filter(v=>type!=='guardrail'||v.modelId==='none').map(v=>({id:e.id,...v})));
- const env=environments.find(e=>`${e.id}:${e.version}`===environment);
+ const [legacyRevision,setLegacyRevision]=useState<string>();
  const isAgent=type!=='guardrail';
  const agentDatasets=state.datasets.flatMap(d=>d.versions.filter(v=>(v.scorerIds?.length??0)&&v.evaluation_type!=='guardrail').map(v=>({id:d.id,...v})));
  const agentDataset=agentDatasets.find(d=>JSON.stringify([d.id,d.version])===benchmark);
  const dataset=datasets.find(item=>item.id===datasetId);
+ const legacy=dataset?.legacy_read_only===true;
+ const environments=state.environments.flatMap(e=>e.versions.filter(v=>isAgent||legacy||v.modelId==='none').map(v=>({id:e.id,...v})));
+ const env=environments.find(e=>`${e.id}:${e.version}`===environment);
  useEffect(()=>{
   let active=true;
   Promise.all([
-   executionPages<EvaluationDataset>(project,'evaluation-datasets'),
+   executionPages<EvaluationDataset>(project,'evaluation-datasets?include_legacy=true'),
    executionApi<EndpointRegistry>(project,'guardrail-instances'),
    initial?executionApi<TargetRunConfig>(project,`targets/${encodeURIComponent(id)}/config`).catch(e=>{if(e.status!==404)throw e;return null;}):null,
   ]).then(([items,instances,config])=>{
    if(!active)return;
-   setDatasets(items);setRegistry(instances);
+   const ownLegacy=initial?.kind==='GUARDRAIL' && items.find(item=>item.legacy_read_only && item.id===`dataset-${id}`);
+   setDatasets(items.filter(item=>!item.legacy_read_only||item===ownLegacy));setRegistry(instances);
+   if(ownLegacy&&config){
+    setDatasetId(ownLegacy.id);
+    setLegacyRevision(config.revision);
+   }
    if(config){setBenchmark(JSON.stringify([config.dataset_id,config.dataset_version]));setEnvironment(`${config.environment_id}:${config.environment_version}`);setEndpoint(config.default_endpoint??null);}
   }).catch(e=>{if(active)setError(e.message);}).finally(()=>{if(active)setLoading(false);});
   return()=>{active=false;};
@@ -50,7 +57,8 @@ export function EvaluationConfigurator({initial,onClose,onSaved}:{initial?:Targe
       ...(isAgent?{protocol:type,components:[...(initial?.components??[]).filter(ref=>ref.kind!=='agent'),{kind:'agent',id:agentId,version:agentVersion}]}:{})},
      config:isAgent?{dataset_id:agentDataset!.id,dataset_version:agentDataset!.version,environment_id:env.id,environment_version:env.version,
       scorer_selection:'dataset',scoring_mode:'installed',data_source:'published'}:
-      {evaluation_dataset_id:dataset!.id,default_endpoint:endpoint,environment_id:env.id,environment_version:env.version},
+      {evaluation_dataset_id:dataset!.id,environment_id:env.id,environment_version:env.version,
+       ...(legacy?{legacy_config_revision:legacyRevision}:{default_endpoint:endpoint})},
     }),
    });
    setState(s=>({...s,targets:s.targets.some(t=>t.id===id)?s.targets.map(t=>t.id===id?saved:t):[...s.targets,saved]}));
@@ -75,7 +83,7 @@ export function EvaluationConfigurator({initial,onClose,onSaved}:{initial?:Targe
    <Select value={datasetId} onChange={e=>setDatasetId(e.target.value)}>
     <option value="">Select dataset</option>
     {datasetId&&!dataset&&<option value={datasetId} disabled>Dataset unavailable</option>}
-    {datasets.map(item=><option key={item.id} value={item.id}>{item.name} · {item.benchmarks.length} benchmarks</option>)}
+    {datasets.map(item=><option key={item.id} value={item.id}>{item.name} · {item.benchmarks.length} benchmarks{item.legacy_read_only?' · Legacy Guardrail':''}</option>)}
    </Select>
   </Field>
   {dataset&&<details className="rounded border px-3 py-2">
@@ -87,7 +95,7 @@ export function EvaluationConfigurator({initial,onClose,onSaved}:{initial?:Targe
     })}
    </ul>
   </details>}
-  <Field label="Default Guardrail endpoint">
+  {!legacy&&<Field label="Default Guardrail endpoint">
   <Select value={endpoint?JSON.stringify(endpoint):''} onChange={e=>setEndpoint(e.target.value?JSON.parse(e.target.value):null)}>
    <option value="">Require selection at trigger</option>
    {endpoint&&!registry.providers.some(p=>p.id===endpoint.provider&&p.instances.some(i=>i.id===endpoint.guardrail_id))&&
@@ -95,7 +103,7 @@ export function EvaluationConfigurator({initial,onClose,onSaved}:{initial?:Targe
    {registry.providers.flatMap(p=>p.instances.map(i=><option key={JSON.stringify([p.id,i.id])} disabled={!i.enabled}
     value={JSON.stringify({provider:p.id,guardrail_id:i.id})}>{p.name} / {i.name||i.id}{!i.enabled?' (disabled)':''}</option>))}
   </Select>
- </Field></>}
+ </Field>}</>}
   <details open={!env||undefined} className="rounded border px-3 py-2">
    <summary className="cursor-pointer text-sm">Runner profile {env?`· ${env.name} v${env.version}`:'· required'}</summary>
    <div className="mt-3 space-y-3">

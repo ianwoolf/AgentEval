@@ -29,7 +29,7 @@ it('switches dataset score views and latency and compares saved report totals',a
  expect(screen.queryByRole('region',{name:'Dataset latency'})).toBeNull();
  const table=within(within(screen.getByRole('region',{name:'Benchmark scores'})).getByRole('table'));
  expect(table.getAllByRole('columnheader').map(header=>header.textContent)).toEqual([
-  'Requests','Dataset','Malicious (Pos)','Benign (Neg)','Precision','Recall','Accuracy','F1 score','Error rate','FPR','FNR','P50','P95',
+  'Requests','Benchmark','Malicious (Pos)','Benign (Neg)','Precision','Recall','Accuracy','F1 score','Error rate','FPR','FNR','P50','P95',
  ]);
  const cells=within(table.getByRole('row',{name:/Dataset A/})).getAllByRole('cell');
  expect(cells[0].textContent).toBe('10');
@@ -109,7 +109,7 @@ it('uses two charts when a dataset version does not match',async()=>{
  await userEvent.click(screen.getByRole('button',{name:'Compare',exact:true}));await userEvent.click(await screen.findByRole('option',{name:/eval-other/}));
  await waitFor(()=>expect(screen.getAllByRole('img',{name:'Benchmark score comparison'})).toHaveLength(2));
  expect(screen.getByLabelText('Separate benchmark charts')).toBeTruthy();
- const baseline=within(screen.getByRole('region',{name:'Selected dataset scores'}));
+ const baseline=within(screen.getByRole('region',{name:'Selected benchmark scores'}));
  expect(baseline.getByRole('columnheader',{name:'P95'})).toBeTruthy();
  expect(baseline.getAllByText('40.0 ms')).toHaveLength(2);
  expect(datasetsMatch(report.dataset_results,[{...report.dataset_results[0],dataset_id:'different'},report.dataset_results[1]])).toBe(false);

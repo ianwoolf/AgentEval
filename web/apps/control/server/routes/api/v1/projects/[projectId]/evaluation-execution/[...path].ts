@@ -39,6 +39,9 @@ export default defineHandler(async (event) => {
       const value = url.searchParams.get(key);
       if (value !== null) query.set(key, value);
     }
+    if (path === "evaluation-datasets" && url.searchParams.get("include_legacy") === "true") {
+      query.set("include_legacy", "true");
+    }
     const response = await fetch(`${process.env.EVAL_EXECUTION_API_URL ?? "http://127.0.0.1:18001"}/api/v1/evaluations/${path}${query.size ? `?${query}` : ""}`, {
       method: request.method,
       headers: { Authorization: `Bearer ${token}`, "Content-Type": binaryUpload ? "application/octet-stream" : "application/json", "X-Project-ID": projectId,

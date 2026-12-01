@@ -84,12 +84,12 @@ it('lists a concurrency group once and finds it by any member run ID', async () 
  await user.click(screen.getByRole('button',{name:'Inspect group'}));
  expect(select).toHaveBeenLastCalledWith('eval-second');
 });
-it('shows group evidence on the same page and supports explicit comparison', async () => {
+it.each(['guardrail','legacy'] as const)('shows %s group evidence and supports explicit comparison', async (executionMode) => {
  setup();
  const original=store.evaluations[0]!;
  function member(id:string, group:string|null, concurrency:number):Evaluation {
   return {...original,id,name:id,snapshot:{...original.snapshot,environment:{...original.snapshot.environment,name:"Environment "+id}},remote:{...original.remote!,id,experiment_id:`exp-${id}`,
-   execution_mode:'guardrail',concurrency_group:group,concurrency,
+   execution_mode:executionMode,concurrency_group:group,concurrency,
    datasets:[{dataset_id:'d',dataset_version:id==='b8'?2:1,name:'Dataset',sample_count:1}]}};
  }
  store.evaluations=[member('a8','group-a',8),member('a2','group-a',2),member('b2','group-b',2),member('b8','group-b',8),member('single',null,8)];

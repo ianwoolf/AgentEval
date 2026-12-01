@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { DataAdmin } from "./data-admin";
 import { GuardrailRegistryAdmin } from "./guardrail-registry-admin";
 import { evaluationRuntime } from "./runtime";
 import { Button, ErrorText, Field, Input, Modal, Select, Table, Tabs } from "./ui";
@@ -19,7 +20,7 @@ async function adminRequest<T>(token: string, path: string, method = "GET", body
     method,
     cache: "no-store",
     headers: { Authorization: "Bearer " + token, "X-Project-ID": projectId, ...(body===undefined?{}:{"Content-Type":"application/json"}) },
-    body: body===undefined ? undefined : JSON.stringify(body),
+    ...(body===undefined ? {} : {body: JSON.stringify(body)}),
   });
   const data = await response.json();
   if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Management request failed.");
@@ -91,7 +92,7 @@ export function CleanupAdminPage() {
   return <section className="space-y-5" aria-label="Evaluation management">
     <div>
       <h1 className="text-2xl font-semibold">Evaluation management</h1>
-      <p className="text-sm text-muted-foreground">Manage Kubernetes workloads, stored reports, and Guardrail providers.</p>
+      <p className="text-sm text-muted-foreground">Manage Kubernetes workloads, stored reports, Guardrail providers, and evaluation data.</p>
     </div>
     {!inventory ? <form onSubmit={unlock} className="max-w-sm space-y-3">
       <Field label="Management token">
@@ -100,7 +101,7 @@ export function CleanupAdminPage() {
       <Button type="submit" disabled={busy || !token}>Load inventory</Button>
     </form> : <>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Tabs items={["Kubernetes", "Guardrails"]} active={tab} onChange={value=>{
+        <Tabs items={["Kubernetes", "Guardrails", "Data & migration"]} active={tab} onChange={value=>{
           setTab(value);
           if (value==="Guardrails") setRegistryOpened(true);
         }}/>
@@ -108,6 +109,7 @@ export function CleanupAdminPage() {
           setInventory(null);setToken("");setNotice("");setError("");setTab("Kubernetes");setRegistryOpened(false);
         }}>Lock page</Button>
       </div>
+      {tab==="Data & migration" && <div role="tabpanel" aria-label="Data & migration"><DataAdmin token={token} request={adminRequest}/></div>}
       {registryOpened && <div role="tabpanel" aria-label="Guardrails" hidden={tab!=="Guardrails"}>
         <GuardrailRegistryAdmin token={token} request={adminRequest}/>
       </div>}

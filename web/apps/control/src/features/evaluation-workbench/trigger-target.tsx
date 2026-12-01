@@ -46,7 +46,7 @@ function LegacyTriggerTargetDialog({targetId,onClose,onStarted}:{targetId:string
   return {selection,dataset,version,upload,usingUpload:uploadRequired||workbookSelected};
  });
  const sampleCount=datasets.reduce((count,row)=>count+(row.usingUpload?row.upload?.row_count??0:row.version?.rows.length??0),0);
- const isGuardrail=config?.execution_mode==='guardrail';
+ const isGuardrail=target?.kind==='GUARDRAIL'||config?.execution_mode==='guardrail';
  const settings=groupMode?comparison:[single];
  const concurrencies=settings.map(s=>Number(s.concurrency));
  const defaultEndpoint=config?.default_endpoint;

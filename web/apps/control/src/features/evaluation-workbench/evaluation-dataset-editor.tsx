@@ -1,6 +1,7 @@
 import {Fragment,useState} from 'react';
 import {useCurrentProjectId} from '@/hooks/use-project';
 import type {EvaluationDataset} from './contracts';
+import {resourceType,useTargetTypes} from './target-types';
 import {useWorkbench} from './provider';
 import {executionApi,type EvaluationBinding} from './remote';
 import {Button,ErrorText,Field,Input,Modal,Select,Table} from './ui';
@@ -20,7 +21,8 @@ export function EvaluationDatasetEditor({initial,onClose,onSaved}:{initial?:Eval
   {...b.evaluator,dataset_id:b.benchmark_id,dataset_version:b.benchmark_version,mappingText:JSON.stringify(b.evaluator.label_mapping)}:
   bindingFor(b.benchmark_id,b.benchmark_version)));
  const datasets=state.datasets.filter(d=>d.versions.some(v=>v.evaluation_type==='guardrail'));
- const scorers=state.scorers.filter(s=>s.enabled&&s.versions.some(v=>v.execution?.engine==='git'));
+ const types=useTargetTypes(project,true);
+ const scorers=types.ready?state.scorers.filter(s=>s.enabled&&resourceType(types.tags,'evaluators',s.id)==='guardrail'&&s.versions.some(v=>v.execution?.engine==='git')):[];
  function bindingFor(datasetId:string,version:number):Binding {
   const v=state.datasets.find(d=>d.id===datasetId)?.versions.find(v=>v.version===version);
   const legacy=v?.guardrail;
@@ -55,7 +57,7 @@ export function EvaluationDatasetEditor({initial,onClose,onSaved}:{initial?:Eval
   if(!next.scorer_id)setExpanded(id);
  }
  return <Modal title={initial?'Configure dataset':'New dataset'} description="Set the benchmark versions and evaluators for this dataset." onClose={()=>{if(!busy)onClose();}}
-  footer={<><ErrorText message={error}/><div className="flex justify-end gap-2">
+  footer={<><ErrorText message={error||types.error}/><div className="flex justify-end gap-2">
    <Button variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
    <Button disabled={busy||!datasetName.trim()||!validBindings} onClick={()=>void save()}>Save dataset</Button>
   </div></>}>

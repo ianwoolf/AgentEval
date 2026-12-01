@@ -198,7 +198,7 @@ export function DatasetsPage({benchmarkLabels=false, agentWorkspace=false}:{benc
     </Frame>
   );
 }
-function DatasetEditor({
+export function DatasetEditor({
   initial,
   benchmarkLabels,
   onSave,
@@ -431,7 +431,9 @@ function DatasetEditor({
                     <input
                       aria-label={`Field ${index + 1} required`}
                       type="checkbox"
-                      checked={f.required}
+                      checked={f.required || (d.evaluation_type === "guardrail" && ["input", "label"].includes(f.name))}
+                      disabled={d.evaluation_type === "guardrail" && ["input", "label"].includes(f.name)}
+                      title={d.evaluation_type === "guardrail" && ["input", "label"].includes(f.name) ? "Required by Direct Guardrail Scan" : undefined}
                       onChange={(e) =>
                         changeField(index, { required: e.target.checked })
                       }

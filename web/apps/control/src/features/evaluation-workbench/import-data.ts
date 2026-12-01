@@ -123,7 +123,8 @@ export function mapImport(
         const fail = (message: string): never => {
           throw new Error(`Row ${i + 1}, ${field.name}: ${message}`);
         };
-        if (raw === undefined || raw === null || raw === "") {
+        if (raw === undefined || raw === null || raw === "" ||
+            (!field.required && typeof raw === "string" && !raw.trim())) {
           if (field.required) fail("required value is missing.");
           return [];
         }

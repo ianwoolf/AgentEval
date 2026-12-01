@@ -3,10 +3,11 @@ import {render,screen,cleanup,waitFor,within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {afterEach,beforeEach,it,expect,vi} from 'vitest';
 import {EvaluationConfigurator} from './evaluation-configurator';
+import {LegacyGuardrailDatasetEditor} from './legacy-guardrail-dataset-editor';
 import {EvaluationDatasetEditor} from './evaluation-dataset-editor';
 import {TriggerTargetDialog} from './trigger-target';
-const mock=vi.hoisted(()=>({state:{} as any,api:vi.fn(),setState:vi.fn()}));
-vi.mock('./provider',()=>({useWorkbench:()=>({state:mock.state,setState:mock.setState})}));
+const mock=vi.hoisted(()=>({state:{} as any,api:vi.fn(),setState:vi.fn(),saveDataset:vi.fn()}));
+vi.mock('./provider',()=>({useWorkbench:()=>({state:mock.state,setState:mock.setState,saveDataset:mock.saveDataset})}));
 vi.mock('@/hooks/use-project',()=>({useCurrentProjectId:()=> 'individual'}));
 vi.mock('./remote',()=>({executionApi:mock.api,executionPages:mock.api,fromRemote:(r:any)=>r}));
 const version={version:1,name:'Safety data',evaluation_type:'guardrail',objective:'Detect unsafe inputs',fields:[{name:'input',type:'string',required:true}],rows:[{input:'hello',label:'safe',strategy:'benign'}]};
@@ -37,7 +38,7 @@ it('Trigger fixes datasets and selects the per-run Provider and instance',async(
  await waitFor(()=>expect(started).toHaveBeenCalledWith('run'));
 });
 it('Configure saves one reusable dataset reference and run defaults',async()=>{
- mock.api.mockImplementation(async(_p,path,opts)=>path==='guardrail-instances'?{revision:'1',providers:[{id:'f5',name:'F5',instances:[{id:'gr',name:'Guardrail',address:'https://guard.test/scans',enabled:true}]}]}:path.endsWith('/config')?config:path==='evaluation-datasets'?[{id:'dataset-safety',name:'Safety suite',benchmarks:[{benchmark_id:'selected',benchmark_version:1}]}]:{...JSON.parse(opts.body).target,revision:'11:1'});
+ mock.api.mockImplementation(async(_p,path,opts)=>path==='guardrail-instances'?{revision:'1',providers:[{id:'f5',name:'F5',instances:[{id:'gr',name:'Guardrail',address:'https://guard.test/scans',enabled:true}]}]}:path.endsWith('/config')?config:path.startsWith('evaluation-datasets?')?[{id:'dataset-safety',name:'Safety suite',benchmarks:[{benchmark_id:'selected',benchmark_version:1}]}]:{...JSON.parse(opts.body).target,revision:'11:1'});
  const saved=vi.fn();render(<EvaluationConfigurator initial={mock.state.targets[0]} onClose={()=>{}} onSaved={saved}/>);
  await waitFor(()=>expect(screen.queryByText('Loading configuration…')).toBeNull());
  await userEvent.selectOptions(screen.getByLabelText('Dataset *'),'dataset-safety');
@@ -57,13 +58,17 @@ it('keeps the benchmark revision and evaluator binding when saving from the comp
   benchmark_id:dataset_id,benchmark_version:dataset_version,tab_name:'Safety',
   evaluator:{...evaluator,label_mapping:{safe:'safe' as const,unsafe:'unsafe' as const}},
  }]};
- mock.api.mockResolvedValue(dataset);
+ mock.state.scorers.push({...mock.state.scorers[0],id:'agent-script',draft:{name:'Agent script'}});
+ mock.api.mockImplementation(async(_p,path)=>path==="agent-v2/target-types"
+  ?[{resource:'evaluators',resource_id:'agent-script',target_type:'agent'}]:dataset);
  render(<EvaluationDatasetEditor initial={dataset} onClose={()=>{}} onSaved={()=>{}}/>);
  expect(screen.queryByLabelText('Evaluator *')).toBeNull();
  await userEvent.click(screen.getByRole('button',{name:'Edit Safety data'}));
+ await screen.findByRole('option',{name:'Classifier'});
  expect(screen.getByLabelText('Evaluator *')).toHaveProperty('value','git');
+ expect(screen.queryByRole('option',{name:'Agent script'})).toBeNull();
  await userEvent.click(screen.getByRole('button',{name:'Save dataset'}));
- expect(JSON.parse(mock.api.mock.calls[0]![2].body)).toEqual({
+ expect(JSON.parse(mock.api.mock.calls.find(call=>call[1].startsWith('evaluation-datasets/'))![2].body)).toEqual({
   name:dataset.name,revision:dataset.revision,benchmarks:dataset.benchmarks,
  });
 });
@@ -126,4 +131,78 @@ it('submits one ordered comparison with per-run endpoints and validated upload',
   datasets:[{dataset_id:'selected',dataset_version:1,upload_id:'upload-shared'}],
  });
  expect(mock.api.mock.calls.filter(c=>c[1].includes('/benchmark-upload?'))).toHaveLength(1);
+});
+
+it('preselects the evaluation’s own legacy Guardrail dataset and keeps its runner profile',async()=>{
+ const legacy={id:'dataset-evaluation-a',name:'Original Guardrail dataset',legacy_read_only:true,benchmarks:[
+  {benchmark_id:'selected',benchmark_version:1}]};
+ mock.state.environments[0].versions[0].modelId='glm-dev';
+ mock.api.mockImplementation(async(_p,path,opts)=>{
+  if(path==='guardrail-instances')return {providers:[]};
+  if(path.startsWith('evaluation-datasets?'))return [legacy,{...legacy,id:'dataset-other',name:'Unrelated legacy dataset'}];
+  if(path.endsWith('/config'))return {...config,execution_mode:'legacy'};
+  return JSON.parse(opts.body).target;
+ });
+ render(<EvaluationConfigurator initial={mock.state.targets[0]} onClose={()=>{}} onSaved={()=>{}}/>);
+ expect(await screen.findByLabelText('Dataset *')).toHaveProperty('value',legacy.id);
+ expect(screen.queryByRole('option',{name:/Unrelated legacy dataset/})).toBeNull();
+ expect(screen.queryByLabelText('Default Guardrail endpoint')).toBeNull();
+ await userEvent.click(screen.getByRole('button',{name:'Save'}));
+ const call=mock.api.mock.calls.find(c=>c[1].endsWith('/configuration'))!;
+ expect(JSON.parse(call[2].body).config).toEqual({evaluation_dataset_id:legacy.id,
+  environment_id:'env',environment_version:1,legacy_config_revision:config.revision});
+});
+
+it('requires and submits a registered endpoint for legacy Guardrail targets',async()=>{
+ mock.api.mockImplementation(async(_p,path)=>path==='guardrail-instances'
+  ?{providers:[{id:'f5',name:'F5',instances:[{id:'gr',name:'Guardrail',enabled:true}]}]}
+  :path.endsWith('/config')?{...config,execution_mode:'legacy'}:{id:'run',snapshot:{}});
+ render(<TriggerTargetDialog targetId="evaluation-a" onClose={()=>{}}/>);
+ await screen.findByRole('option',{name:'F5'});
+ expect(screen.getByRole('button',{name:'Review datasets'})).toHaveProperty('disabled',true);
+ await userEvent.selectOptions(screen.getByLabelText('Provider *'),'f5');
+ await userEvent.selectOptions(screen.getByLabelText('Guardrail endpoint *'),'gr');
+ await userEvent.click(screen.getByRole('button',{name:'Review datasets'}));
+ await userEvent.click(screen.getByRole('button',{name:'Run evaluation'}));
+ const call=mock.api.mock.calls.find(c=>c[1].endsWith('/runs'))!;
+ expect(JSON.parse(call[2].body)).toMatchObject({provider:'f5',guardrail_id:'gr'});
+});
+
+it('lets the legacy Guardrail Benchmark pin the published Python Scan evaluator',async()=>{
+ const dataset={id:'dataset-evaluation-a',name:'Original Guardrail dataset',legacy_read_only:true,benchmarks:[
+  {benchmark_id:'selected',benchmark_version:1,tab_name:null,evaluator:null}]};
+ mock.state.datasets[0].versions[0]={...version,evaluation_type:'generic',scorerIds:[],
+  metadata:{},fields:[{name:'has_issue',type:'boolean',role:'reference'}]};
+ mock.api.mockImplementation(async(_p,path)=>path==='agent-v2/target-types'?[]
+  :path.endsWith('/config')?{...config,execution_mode:'legacy'}:mock.state.targets[0]);
+ mock.saveDataset.mockImplementation(async dataset=>dataset);
+ render(<LegacyGuardrailDatasetEditor dataset={dataset} onClose={()=>{}} onSaved={()=>{}}/>);
+ await userEvent.click(await screen.findByRole('button',{name:'Edit evaluator'}));
+ await userEvent.selectOptions(screen.getByLabelText('Evaluator'),'git');
+ await userEvent.click(screen.getByRole('button',{name:'Publish Benchmark version'}));
+ const published=mock.saveDataset.mock.calls.at(-1)?.[0].versions.at(-1);
+ expect(published.scorerIds).toEqual(['git']);
+ expect(published.metadata.evaluation.scorers.git).toMatchObject({version:'1',contract:'guardrail_scan'});
+});
+
+it('offers a compatible copy when there are no unused legacy Benchmarks',async()=>{
+ const dataset={id:'dataset-evaluation-a',name:'Original Guardrail dataset',legacy_read_only:true,benchmarks:[
+  {benchmark_id:'selected',benchmark_version:1,tab_name:null,evaluator:null}]};
+ mock.state.datasets[0].versions[0]={...version,evaluation_type:'generic'};
+ mock.api.mockImplementation(async(_p,path)=>path==='agent-v2/target-types'?[]
+  :path.endsWith('/config')?{...config,execution_mode:'legacy'}:mock.state.targets[0]);
+ mock.saveDataset.mockClear();
+ mock.saveDataset.mockImplementation(async dataset=>dataset);
+ render(<LegacyGuardrailDatasetEditor dataset={dataset} onClose={()=>{}} onSaved={()=>{}}/>);
+ await screen.findByText(/No other published Legacy Guardrail Benchmarks/);
+ expect(screen.getByRole('button',{name:'Add Benchmark'})).toHaveProperty('disabled',true);
+ await userEvent.selectOptions(screen.getByLabelText('Direct Scan Benchmark to copy'),'outside');
+ await userEvent.click(screen.getByRole('button',{name:'Create compatible copy'}));
+ expect(mock.saveDataset).not.toHaveBeenCalled();
+ await userEvent.click(screen.getByRole('button',{name:'Publish version'}));
+ const saved = mock.saveDataset.mock.calls[0]?.[0];
+ expect(saved.id).not.toBe('outside');
+ expect(saved.versions[0].rows).toEqual([{messages:[{role:'user',content:'hello'}],has_issue:false,strategy:'benign'}]);
+ await screen.findByText(/Benchmark added/);
+ expect(screen.getByRole('button',{name:'Save Dataset'})).toHaveProperty('disabled',true);
 });
