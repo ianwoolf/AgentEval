@@ -4,7 +4,7 @@
 下文保留已有 Docker Desktop Kubernetes 部署的手动步骤。
 
 本页为 **Kubernetes** 步骤；只有 Docker 的机器请看 [Docker Compose](docker-compose/README.md)。
-当前前后端应用标签分别为 `evaluation-ui:deploy-v2`、`evaluation-worker:deploy-v2`。
+当前前后端应用标签分别为 `evaluation-ui:agent-registry-20261203`、`evaluation-worker:agent-registry-20261203`。
 K8s 普通配置用 ConfigMap，凭据集中在 evaluation-credentials Secret。
 
 运行链路：浏览器 → Nginx 静态 UI / 同源 API 转发 → Evaluation API → ES / runner Job。
@@ -12,12 +12,15 @@ K8s 普通配置用 ConfigMap，凭据集中在 evaluation-credentials Secret。
 
 ## 构建和部署
 
+以下为新安装的本地构建和应用命令。从已有纯 Guardrail 部署升级时，保留当前配置和数据，按后端仓库
+`deploy/kubernetes/README.md` 的 **从纯 Guardrail 版本直接升级** 更新现有服务。
+
 在主工程根目录使用 Bash/WSL：
 
 ```bash
-docker build -f web/Dockerfile.evaluation -t evaluation-ui:deploy-v2 web
-docker build -f evaluation-backend/Dockerfile.worker -t evaluation-worker:deploy-v2 evaluation-backend
-bash web/deploy/kubernetes/import-local-image.sh evaluation-ui:deploy-v2 evaluation-worker:deploy-v2
+docker build -f web/Dockerfile.evaluation -t evaluation-ui:agent-registry-20261203 web
+docker build -f evaluation-backend/Dockerfile.worker -t evaluation-worker:agent-registry-20261203 evaluation-backend
+bash web/deploy/kubernetes/import-local-image.sh evaluation-ui:agent-registry-20261203 evaluation-worker:agent-registry-20261203
 kubectl --context docker-desktop apply -f evaluation-backend/deploy/kubernetes/services.yaml
 kubectl --context docker-desktop apply -f web/deploy/kubernetes/evaluation-ui.yaml
 kubectl --context docker-desktop -n evaluation rollout status deployment/evaluation-api
@@ -34,7 +37,7 @@ Secret，参照后端部署文档；以上命令不会创建 PostgreSQL。
 cd web
 npm run build:evaluation --workspace @tasklattice/control
 docker build -f deploy/Dockerfile.evaluation-static \
-  --build-arg NGINX_BASE=evaluation-ui:local-20261026 -t evaluation-ui:deploy-v2 .
+  --build-arg NGINX_BASE=evaluation-ui:local-20261026 -t evaluation-ui:agent-registry-20261203 .
 ```
 
 离线示例中的基础镜像标签必须已经存在本机；它仍是 Nginx，不是 Node 服务。
@@ -74,9 +77,14 @@ ConfigMap 使用 subPath 挂载，修改后重启 UI Pod 生效，无需重新�
 如配置跨源 apiBase，API 的 `EVAL_UI_ORIGINS` 使用逗号分隔的明确 UI origin，
 例如 `http://localhost:8080`；CORS 允许上传、项目和幂等请求头。
 
+## Agent 设置
+
+访问 `/individual/evaluation/admin/cleanup`，解锁后打开 **Agents**。外部 Agent 地址、Secret 引用和
+托管 Codex profile 直接保存到现有项目的 ES。纯 Guardrail 部署升级后，可按需打开 **Agents** 添加配置。
+
 ## API 和内部调用
 
-- 前端直接请求 `/api/v1/evaluations/*`，无需 Authorization。
+- 普通评测请求直接访问 `/api/v1/evaluations/*`。后台管理请求需要管理 token。
 - API 未收到项目头时自动使用部署配置；不同项目头返回 400。
 - `EVAL_AUTH_MODE=token` 可切回原有 token 模式，配置需重启 API。
 - runner 继续使用受 run 限定的内部 capability。EVAL_TRIGGER_TOKEN 是服务端签名配置，

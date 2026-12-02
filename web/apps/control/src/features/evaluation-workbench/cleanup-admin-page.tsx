@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { AgentRegistryAdmin } from "./agent-registry-admin";
 import { DataAdmin } from "./data-admin";
 import { GuardrailRegistryAdmin } from "./guardrail-registry-admin";
 import { evaluationRuntime } from "./runtime";
@@ -23,7 +24,12 @@ async function adminRequest<T>(token: string, path: string, method = "GET", body
     ...(body===undefined ? {} : {body: JSON.stringify(body)}),
   });
   const data = await response.json();
-  if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Management request failed.");
+  if (!response.ok) {
+    const details = data.detail;
+    const message = Array.isArray(details) ? details.map(issue =>
+      `${issue.loc.slice(2).join(".")}: ${issue.msg}`).join(" · ") : details;
+    throw new Error(typeof message === "string" ? message : "Management request failed.");
+  }
   return data;
 }
 
@@ -38,6 +44,7 @@ export function CleanupAdminPage() {
   const [error, setError] = useState("");
   const [tab, setTab] = useState("Kubernetes");
   const [registryOpened, setRegistryOpened] = useState(false);
+  const [agentsOpened, setAgentsOpened] = useState(false);
   const [notice, setNotice] = useState("");
 
   async function load(nextOffset: number, nextFilters = filters) {
@@ -92,7 +99,7 @@ export function CleanupAdminPage() {
   return <section className="space-y-5" aria-label="Evaluation management">
     <div>
       <h1 className="text-2xl font-semibold">Evaluation management</h1>
-      <p className="text-sm text-muted-foreground">Manage Kubernetes workloads, stored reports, Guardrail providers, and evaluation data.</p>
+      <p className="text-sm text-muted-foreground">Manage Kubernetes workloads, stored reports, Guardrail providers, Agent configuration, and evaluation data.</p>
     </div>
     {!inventory ? <form onSubmit={unlock} className="max-w-sm space-y-3">
       <Field label="Management token">
@@ -101,15 +108,19 @@ export function CleanupAdminPage() {
       <Button type="submit" disabled={busy || !token}>Load inventory</Button>
     </form> : <>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Tabs items={["Kubernetes", "Guardrails", "Data & migration"]} active={tab} onChange={value=>{
+        <Tabs items={["Kubernetes", "Guardrails", "Agents", "Data & migration"]} active={tab} onChange={value=>{
           setTab(value);
           if (value==="Guardrails") setRegistryOpened(true);
+          if (value==="Agents") setAgentsOpened(true);
         }}/>
         <Button variant="ghost" disabled={busy} onClick={()=>{
-          setInventory(null);setToken("");setNotice("");setError("");setTab("Kubernetes");setRegistryOpened(false);
+          setInventory(null);setToken("");setNotice("");setError("");setTab("Kubernetes");setRegistryOpened(false);setAgentsOpened(false);
         }}>Lock page</Button>
       </div>
       {tab==="Data & migration" && <div role="tabpanel" aria-label="Data & migration"><DataAdmin token={token} request={adminRequest}/></div>}
+      {agentsOpened && <div role="tabpanel" aria-label="Agents" hidden={tab!=="Agents"}>
+        <AgentRegistryAdmin token={token} request={adminRequest}/>
+      </div>}
       {registryOpened && <div role="tabpanel" aria-label="Guardrails" hidden={tab!=="Guardrails"}>
         <GuardrailRegistryAdmin token={token} request={adminRequest}/>
       </div>}

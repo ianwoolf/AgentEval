@@ -1,7 +1,7 @@
 name: evaluation-ui
 services:
   evaluation-ui:
-    image: ${EVAL_UI_IMAGE:-ianwoolf/evaluation-ui:2.2}
+    image: ${EVAL_UI_IMAGE:-evaluation-ui:agent-registry-20261203}
     build:
       context: ../..
       dockerfile: Dockerfile.evaluation
