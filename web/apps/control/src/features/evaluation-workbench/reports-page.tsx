@@ -670,7 +670,7 @@ function CompareRuns({sources,current,catalog,active,onClear,onApply}: {
   return <div className="flex gap-2">
     {active&&<Button variant="ghost" onClick={onClear}>Clear comparison</Button>}
     <Button variant="outline" onClick={()=>{setSourceId(current.id);setReferenceId('');setReferenceOpen(false);setOpen(true);}}>Compare</Button>
-    {open&&<Modal title="Compare runs" description="Choose two runs using the same benchmark IDs. Different benchmark versions remain selectable and are shown separately in the report." onClose={()=>setOpen(false)}
+    {open&&<Modal title="Compare runs" description="Choose two runs using the same benchmark IDs to see their scores side by side." onClose={()=>setOpen(false)}
       footer={<Button disabled={!reference} onClick={()=>{if(reference){setOpen(false);onApply(source,reference);}}}>Apply comparison</Button>}>
       <Field label="A · Current evaluation run">
         <Select value={source.id} onChange={e=>{setSourceId(e.target.value);setReferenceId('');setReferenceOpen(false);}}>
@@ -693,7 +693,7 @@ function CompareRuns({sources,current,catalog,active,onClear,onApply}: {
             {differs(run)&&<span className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 font-medium text-amber-700 dark:text-amber-300">Different benchmark version</span>}
           </button>) : <p className="px-2.5 py-2 text-xs text-muted-foreground">No runs use the same benchmark IDs.</p>}
         </div>}
-        {reference&&differs(reference)&&<p className="text-xs text-amber-700 dark:text-amber-300">Benchmark versions differ ({versions(source)} → {versions(reference)}). Benchmark charts and tables will be shown separately.</p>}
+        {reference&&differs(reference)&&<p className="text-xs text-amber-700 dark:text-amber-300">Benchmark versions differ ({versions(source)} → {versions(reference)}). The report shows each run’s version.</p>}
       </div>
     </Modal>}
   </div>;

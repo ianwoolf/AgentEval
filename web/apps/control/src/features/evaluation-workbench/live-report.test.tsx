@@ -155,8 +155,9 @@ it.each(['guardrail','legacy'] as const)('shows %s group evidence and supports e
  expect(current.getByRole('cell',{name:/Environment a2/})).toBeTruthy();
  expect(compared.getByRole('cell',{name:'8'})).toBeTruthy();
  expect(compared.getByRole('cell',{name:/Environment b8/})).toBeTruthy();
- expect(screen.getByLabelText('Separate benchmark charts')).toBeTruthy();
- expect(within(screen.getByRole('region',{name:'Selected benchmark scores'})).getByText('Dataset · v2')).toBeTruthy();
+ const benchmarks=within(screen.getByRole('region',{name:'Benchmark scores'}));
+ expect(benchmarks.getByText('B · Dataset · v2')).toBeTruthy();
+ expect(benchmarks.getAllByRole('img',{name:'Benchmark score comparison'})).toHaveLength(1);
  await user.click(screen.getByRole('button',{name:'Back to run group'}));
  expect(screen.getByRole('region',{name:'Summary'})).toBeTruthy();
 });

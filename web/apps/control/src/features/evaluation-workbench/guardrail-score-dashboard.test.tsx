@@ -2,7 +2,7 @@
 import {render,screen,cleanup,waitFor,within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {afterEach,it,expect,vi} from 'vitest';
-import {GuardrailScoreDashboard,scoreText,ScoreDiff,datasetsMatch} from './guardrail-score-dashboard';
+import {GuardrailScoreDashboard,scoreText,ScoreDiff} from './guardrail-score-dashboard';
 const api=vi.hoisted(()=>vi.fn());
 vi.mock('@/hooks/use-project',()=>({useCurrentProjectId:()=> 'individual'}));
 vi.mock('./remote',()=>({executionApi:api}));
@@ -102,17 +102,20 @@ it('identifies both endpoints and pairs matching dataset versions with distinct 
  expect(p95.getByText('B · 30.0 ms')).toBeTruthy();
  expect(p95.getByText('+10.0 ms').className).toContain('text-red-600');
 });
-it('uses two charts when a dataset version does not match',async()=>{
- const selected={...report,dataset_results:[{...report.dataset_results[0],dataset_version:99},report.dataset_results[1]]};
+it('pairs scores by benchmark ID across different versions and uploaded inputs',async()=>{
+ const selected={...report,dataset_results:[{...report.dataset_results[0],dataset_version:99,input_source:'upload',
+  latency:{...scores.latency,count:12}},report.dataset_results[1]]};
  api.mockImplementation(async(_p,path)=>path.startsWith('guardrail-reports')?{items:[{id:'other',report_id:'eval-other',status:'COMPLETED'}]}:selected);
  render(<GuardrailScoreDashboard report={report} evaluationId="current"/>);
  await userEvent.click(screen.getByRole('button',{name:'Compare',exact:true}));await userEvent.click(await screen.findByRole('option',{name:/eval-other/}));
- await waitFor(()=>expect(screen.getAllByRole('img',{name:'Benchmark score comparison'})).toHaveLength(2));
- expect(screen.getByLabelText('Separate benchmark charts')).toBeTruthy();
- const baseline=within(screen.getByRole('region',{name:'Selected benchmark scores'}));
- expect(baseline.getByRole('columnheader',{name:'P95'})).toBeTruthy();
- expect(baseline.getAllByText('40.0 ms')).toHaveLength(2);
- expect(datasetsMatch(report.dataset_results,[{...report.dataset_results[0],dataset_id:'different'},report.dataset_results[1]])).toBe(false);
+ await screen.findByText(/Each bar uses its own run/);
+ const chart=screen.getByRole('img',{name:'Benchmark score comparison'});
+ expect(chart.querySelectorAll('rect[data-dataset="a"][data-metric="f1"]')).toHaveLength(2);
+ expect(chart.querySelector('rect[data-dataset="a"][data-report="Selected"] title')?.textContent).toContain('Dataset A · v99 · Uploaded');
+ const table=within(screen.getByRole('region',{name:'Benchmark scores'}));
+ expect(table.getByText('B · Dataset A · v99 · Uploaded')).toBeTruthy();
+ expect(table.getByText('B · 12')).toBeTruthy();
+ expect(screen.queryByLabelText('Separate benchmark charts')).toBeNull();
 });
 it('renders negative differences red and zero differences neutral',()=>{
  const view=render(<ScoreDiff current={.4} reference={.6}/>);
