@@ -4,7 +4,7 @@
 下文保留已有 Docker Desktop Kubernetes 部署的手动步骤。
 
 本页为 **Kubernetes** 步骤；只有 Docker 的机器请看 [Docker Compose](docker-compose/README.md)。
-当前前后端应用标签分别为 `evaluation-ui:agent-registry-20261203`、`evaluation-worker:agent-registry-20261203`。
+当前前后端应用标签分别为 `evaluation-ui:agent-registry-20261203`、`evaluation-worker:refund-glm-20261208`。
 K8s 普通配置用 ConfigMap，凭据集中在 evaluation-credentials Secret。
 
 运行链路：浏览器 → Nginx 静态 UI / 同源 API 转发 → Evaluation API → ES / runner Job。
@@ -19,8 +19,8 @@ K8s 普通配置用 ConfigMap，凭据集中在 evaluation-credentials Secret。
 
 ```bash
 docker build -f web/Dockerfile.evaluation -t evaluation-ui:agent-registry-20261203 web
-docker build -f evaluation-backend/Dockerfile.worker -t evaluation-worker:agent-registry-20261203 evaluation-backend
-bash web/deploy/kubernetes/import-local-image.sh evaluation-ui:agent-registry-20261203 evaluation-worker:agent-registry-20261203
+docker build -f evaluation-backend/Dockerfile.worker -t evaluation-worker:refund-glm-20261208 evaluation-backend
+bash web/deploy/kubernetes/import-local-image.sh evaluation-ui:agent-registry-20261203 evaluation-worker:refund-glm-20261208
 kubectl --context docker-desktop apply -f evaluation-backend/deploy/kubernetes/services.yaml
 kubectl --context docker-desktop apply -f web/deploy/kubernetes/evaluation-ui.yaml
 kubectl --context docker-desktop -n evaluation rollout status deployment/evaluation-api

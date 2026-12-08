@@ -385,7 +385,7 @@ function ScorerEditor({
           </Field>
         </div>
       )}
-      {tab === "Execution" && <ExecutionEditor key={d.kind} config={d} disabled={readonly} onValidityChange={setExecutionValid} onChange={execution=>patch({execution})}/>}
+      {tab === "Execution" && <ExecutionEditor key={d.kind} config={d} disabled={readonly} allowRefund={Boolean(onSaveType) && type === 'agent'} onValidityChange={setExecutionValid} onChange={execution=>patch({execution})}/>}
       {tab === "Test" && (
         <div className="space-y-4">
           <p className="rounded-md border border-amber-500/25 bg-amber-500/5 p-3 text-sm">
