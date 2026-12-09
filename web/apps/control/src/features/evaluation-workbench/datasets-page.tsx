@@ -32,7 +32,7 @@ export function DatasetsPage({benchmarkLabels=false, agentWorkspace=false}:{benc
   const [selected, setSelected] = useState<Dataset | null>(null);
   const [search, setSearch] = useState("");
   const [targetFilter, setTargetFilter] = useState("");
-  const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>(agentWorkspace ? 'agent' : 'all');
   const {tags, ready, error, saveType} = useTargetTypes(useCurrentProjectId(), agentWorkspace);
   const typeOf = (id: string) => resourceType(tags, 'benchmarks', id);
   const save = (dataset: Dataset) => saveDataset(dataset);

@@ -141,8 +141,9 @@ export interface EvaluationSnapshot {
 }
 export interface Score {
   source?: "real" | "mock";
-  decision?: { model: string; answers: Record<string, unknown> };
+  decision?: { model?: string; answers?: Record<string, unknown>; [key: string]: unknown };
   scorerId: string;
+  scorerVersion?: string | number;
   value: number;
   passed: boolean;
   reason: string;

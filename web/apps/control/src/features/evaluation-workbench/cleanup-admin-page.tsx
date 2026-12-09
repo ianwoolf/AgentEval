@@ -1,8 +1,8 @@
-import { useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { AgentRegistryAdmin } from "./agent-registry-admin";
 import { DataAdmin } from "./data-admin";
 import { GuardrailRegistryAdmin } from "./guardrail-registry-admin";
-import { evaluationRuntime } from "./runtime";
+import { adminRequest } from "./admin-request";
 import { Button, ErrorText, Field, Input, Modal, Select, Table, Tabs } from "./ui";
 
 type Job = { id: string; status: string; created_at?: string };
@@ -11,27 +11,10 @@ type Report = Job & { name: string; job_id: string; job_present: boolean };
 type Inventory = { jobs: Job[]; pods: Pod[]; reports: Report[]; total: number; jobs_supported: boolean };
 type Selection = { kind: "pods" | "jobs" | "reports"; id: string };
 type ReportFilters = { q: string; status: string; sort: string };
+type AdminSession = {remaining_seconds:number};
 const defaultFilters: ReportFilters = {q: "", status: "", sort: "newest"};
 const finished = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
 const displayTime = (value?: string) => value ? new Date(value).toLocaleString() : "—";
-
-async function adminRequest<T>(token: string, path: string, method = "GET", body?: unknown): Promise<T> {
-  const { apiBase, projectId } = evaluationRuntime();
-  const response = await fetch(apiBase.replace(/\/$/, "") + "/admin/" + path, {
-    method,
-    cache: "no-store",
-    headers: { Authorization: "Bearer " + token, "X-Project-ID": projectId, ...(body===undefined?{}:{"Content-Type":"application/json"}) },
-    ...(body===undefined ? {} : {body: JSON.stringify(body)}),
-  });
-  const data = await response.json();
-  if (!response.ok) {
-    const details = data.detail;
-    const message = Array.isArray(details) ? details.map(issue =>
-      `${issue.loc.slice(2).join(".")}: ${issue.msg}`).join(" · ") : details;
-    throw new Error(typeof message === "string" ? message : "Management request failed.");
-  }
-  return data;
-}
 
 export function CleanupAdminPage() {
   const [token, setToken] = useState("");
@@ -46,21 +29,48 @@ export function CleanupAdminPage() {
   const [registryOpened, setRegistryOpened] = useState(false);
   const [agentsOpened, setAgentsOpened] = useState(false);
   const [notice, setNotice] = useState("");
+  const [checking, setChecking] = useState(true);
+  const [expiresAt, setExpiresAt] = useState<number|null>(null);
 
-  async function load(nextOffset: number, nextFilters = filters) {
+  const load = useCallback(async (nextOffset: number, nextFilters:ReportFilters) => {
     const params = new URLSearchParams({offset: String(nextOffset), sort: nextFilters.sort});
     if (nextFilters.q.trim()) params.set("q", nextFilters.q.trim());
     if (nextFilters.status) params.set("status", nextFilters.status);
-    let result = await adminRequest<Inventory>(token, "cleanup?" + params);
+    let result = await adminRequest<Inventory>("", "cleanup?" + params);
     if (nextOffset && nextOffset >= result.total) {
       nextOffset = Math.max(0, Math.floor((result.total - 1) / 100) * 100);
       params.set("offset", String(nextOffset));
-      result = await adminRequest<Inventory>(token, "cleanup?" + params);
+      result = await adminRequest<Inventory>("", "cleanup?" + params);
     }
     setInventory(result);
     setOffset(nextOffset);
     setFilters(nextFilters);
+  }, []);
+
+  function reset() {
+    setInventory(null);setToken("");setNotice("");setError("");setTab("Kubernetes");
+    setRegistryOpened(false);setAgentsOpened(false);setSelected(null);setExpiresAt(null);
   }
+
+  useEffect(() => {
+    let active = true;
+    void adminRequest<AdminSession>("","session").then(async session=>{
+      if (!active) return;
+      setExpiresAt(Date.now()+session.remaining_seconds*1000);
+      await load(0,defaultFilters);
+    }).catch(failure=>{
+      if (active && failure.status!==401) setError(failure.message);
+    }).finally(()=>{
+      if (active) setChecking(false);
+    });
+    return ()=>{active=false;};
+  },[load]);
+
+  useEffect(()=>{
+    if (expiresAt===null) return;
+    const timer=window.setTimeout(reset,Math.max(0,expiresAt-Date.now()));
+    return ()=>window.clearTimeout(timer);
+  },[expiresAt]);
 
   async function refresh(nextOffset: number, nextFilters = filters) {
     setBusy(true);
@@ -80,10 +90,10 @@ export function CleanupAdminPage() {
     setError("");
     setNotice("");
     try {
-      await adminRequest(token, selected.kind + "/" + encodeURIComponent(selected.id), "DELETE");
+      await adminRequest("", selected.kind + "/" + encodeURIComponent(selected.id), "DELETE");
       setNotice(selected.kind === "reports" ? "Report, samples and traces deleted." : selected.kind === "pods" ? "Pod deletion requested." : "Job deletion requested.");
       setSelected(null);
-      await load(offset);
+      await load(offset,filters);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -91,9 +101,28 @@ export function CleanupAdminPage() {
     }
   }
 
-  function unlock(event: FormEvent<HTMLFormElement>) {
+  async function unlock(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    void refresh(0);
+    if (busy || !token) return;
+    setBusy(true);setError("");
+    try {
+      const session=await adminRequest<AdminSession>(token,"session","POST");
+      setToken("");
+      setExpiresAt(Date.now()+session.remaining_seconds*1000);
+      await load(0,defaultFilters);
+    } catch (err) {setError((err as Error).message);}
+    finally {setBusy(false);}
+  }
+
+  async function lock() {
+    setBusy(true);setError("");
+    try {
+      await adminRequest("","session","DELETE");
+      reset();
+    } catch (err) {
+      if ((err as {status?:number}).status===401) reset();
+      else setError((err as Error).message);
+    } finally {setBusy(false);}
   }
 
   return <section className="space-y-5" aria-label="Evaluation management">
@@ -101,7 +130,7 @@ export function CleanupAdminPage() {
       <h1 className="text-2xl font-semibold">Evaluation management</h1>
       <p className="text-sm text-muted-foreground">Manage Kubernetes workloads, stored reports, Guardrail providers, Agent configuration, and evaluation data.</p>
     </div>
-    {!inventory ? <form onSubmit={unlock} className="max-w-sm space-y-3">
+    {checking ? <p role="status">Checking management session…</p> : !inventory ? <form onSubmit={event=>void unlock(event)} className="max-w-sm space-y-3">
       <Field label="Management token">
         <Input type="password" value={token} disabled={busy} autoComplete="off" onChange={e=>setToken(e.target.value)} />
       </Field>
@@ -113,16 +142,14 @@ export function CleanupAdminPage() {
           if (value==="Guardrails") setRegistryOpened(true);
           if (value==="Agents") setAgentsOpened(true);
         }}/>
-        <Button variant="ghost" disabled={busy} onClick={()=>{
-          setInventory(null);setToken("");setNotice("");setError("");setTab("Kubernetes");setRegistryOpened(false);setAgentsOpened(false);
-        }}>Lock page</Button>
+        <Button variant="ghost" disabled={busy} onClick={()=>void lock()}>Lock page</Button>
       </div>
-      {tab==="Data & migration" && <div role="tabpanel" aria-label="Data & migration"><DataAdmin token={token} request={adminRequest}/></div>}
+      {tab==="Data & migration" && <div role="tabpanel" aria-label="Data & migration"><DataAdmin token="" request={adminRequest}/></div>}
       {agentsOpened && <div role="tabpanel" aria-label="Agents" hidden={tab!=="Agents"}>
-        <AgentRegistryAdmin token={token} request={adminRequest}/>
+        <AgentRegistryAdmin token="" request={adminRequest}/>
       </div>}
       {registryOpened && <div role="tabpanel" aria-label="Guardrails" hidden={tab!=="Guardrails"}>
-        <GuardrailRegistryAdmin token={token} request={adminRequest}/>
+        <GuardrailRegistryAdmin token="" request={adminRequest}/>
       </div>}
       <div role="tabpanel" aria-label="Kubernetes" hidden={tab!=="Kubernetes"} className="space-y-5">
       <Button variant="outline" disabled={busy} onClick={()=>void refresh(offset)}>Refresh</Button>

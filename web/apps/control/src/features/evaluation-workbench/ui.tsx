@@ -2,6 +2,7 @@ import {
   cloneElement,
   isValidElement,
   useId,
+  type ComponentProps,
   type ReactElement,
   type ReactNode,
   type SelectHTMLAttributes,
@@ -127,12 +128,14 @@ export function Modal({
   onClose,
   children,
   footer,
+  onCloseAutoFocus,
 }: {
   title: string;
   description: string;
   onClose(): void;
   children: ReactNode;
   footer?: ReactNode;
+  onCloseAutoFocus?: ComponentProps<typeof DialogContent>['onCloseAutoFocus'];
 }) {
   return (
     <Dialog
@@ -141,7 +144,7 @@ export function Modal({
         if (!open) onClose();
       }}
     >
-      <DialogContent className={`sm:w-[min(calc(100%-2rem),60rem)] ${footer ? "grid-rows-[auto_minmax(0,1fr)_auto]" : "grid-rows-[auto_minmax(0,1fr)]"}`}>
+      <DialogContent onCloseAutoFocus={onCloseAutoFocus} className={`sm:w-[min(calc(100%-2rem),60rem)] ${footer ? "grid-rows-[auto_minmax(0,1fr)_auto]" : "grid-rows-[auto_minmax(0,1fr)]"}`}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>

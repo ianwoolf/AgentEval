@@ -197,20 +197,100 @@ it('reads Agent answers, token usage and model/tool trace details from saved sam
  vi.stubGlobal('fetch',vi.fn(async (url:string)=>url.includes('/samples?') ? Response.json({items:[sample],total:1}) : Response.json({items:[],datasets:[]})));
  const user = userEvent.setup();
  render(<ReportsPage evaluationId="eval-live" onSelect={vi.fn()}/>);
- await user.click(screen.getByRole('tab',{name:'Samples'}));
+ expect(screen.getByRole('region',{name:'Evaluation overview'})).toBeTruthy();
+ expect(screen.getByRole('region',{name:'Sample results'})).toBeTruthy();
+ expect(screen.queryByRole('tab',{name:'Samples'})).toBeNull();
+ expect(screen.queryByRole('tab',{name:'Traces'})).toBeNull();
  const row = await screen.findByRole('row',{name:/sample-refund/});
  expect(within(row).getByText('Refund pending')).toBeTruthy();
  expect(within(row).getByText('127 / 23')).toBeTruthy();
- await user.click(within(row).getByRole('button'));
+ const detailButton = within(row).getByRole('button',{name:'View sample sample-refund'});
+ await user.click(within(row).getByText('Refund pending'));
  const dialog = within(screen.getByRole('dialog'));
+ expect(screen.getByRole('dialog').getAttribute('data-slot')).toBe('dialog-content');
+ expect(dialog.getByText('Refund pending')).toBeTruthy();
+ const trace = dialog.getByText('Execution trace').parentElement as HTMLDetailsElement;
+ expect(trace.open).toBe(false);
+ await user.click(dialog.getByText('Execution trace'));
+ expect(trace.open).toBe(true);
  expect(dialog.getByText('Not reported')).toBeTruthy();
  expect(dialog.getByText('cat orders.json')).toBeTruthy();
+ expect(dialog.getByText('LLM request 1 · glm-4.7 · HTTP 200 · 500 ms')).toBeTruthy();
+ expect(dialog.getByText('Provider response (truncated)')).toBeTruthy();
+ expect(dialog.getByText('codex.command_execution · completed · exit 0')).toBeTruthy();
  await user.keyboard('{Escape}');
- await user.click(screen.getByRole('tab',{name:'Traces'}));
- const trace = within(await screen.findByRole('region',{name:'Agent traces'}));
- expect(await trace.findByText('LLM request 1 · glm-4.7 · HTTP 200 · 500 ms')).toBeTruthy();
- expect(trace.getByText('Provider response (truncated)')).toBeTruthy();
- expect(trace.getByText('codex.command_execution · completed · exit 0')).toBeTruthy();
+ await waitFor(()=>expect(document.activeElement).toBe(detailButton));
+ await user.keyboard('{Enter}');
+ expect(screen.getByRole('dialog')).toBeTruthy();
+});
+
+it('explains refund scores using run thresholds, rule evidence, decision questions and hybrid statements',async()=>{
+ setup();
+ const run=store.evaluations[0]!;
+ run.snapshot={...run.snapshot,target:{...run.snapshot.target,kind:'AGENT'}};
+ run.remote!.datasets=[{dataset_id:'refund',dataset_version:1,name:'Refund benchmark',sample_count:1}];
+ const bindings=[
+  {id:'order',name:'Order verification',version:'1',dataset_id:'refund',threshold:1,definition:{execution:{engine:'rule',operator:'equals',actual:'final_state.verified',literal:true}}},
+  {id:'model',name:'Relevancy · Hybrid',version:'1',dataset_id:'refund',threshold:.5,definition:{execution:{engine:'decision',eval_mode:'hybrid'}}},
+  {id:'system-one',name:'Relevancy · System One',version:'2',dataset_id:'refund',threshold:.8,definition:{execution:{engine:'decision',eval_mode:'system_one'}}},
+  {id:'another-version',name:'Other benchmark version',version:'1',dataset_id:'refund',dataset_version:2},
+ ];
+ const sample={id:'refund-evidence',dataset_id:'refund',status:'PASS',latencyMs:1,costUsd:0,trace:[],input:{prompt:'Where is my refund?'},reference:{},
+  output:{actual_output:'The refund is pending.',final_state:{verified:true}},
+  scores:[{scorerId:'order',scorerVersion:'1',value:1,passed:true,reason:'equals: matched'},{scorerId:'model',scorerVersion:'1',value:.5,passed:true,reason:'Generated summary',
+   decision:{metric:'AnswerRelevancyMetric',mode:'hybrid',confidence:.8,decisions:[{nouls:{statement_0:{probability:.9},statement_1:{probability:.1}}}],
+    statements:[{text:'The refund is pending.',verdict:'yes'},{text:'The sky is blue.',verdict:'no'}]}},
+   {scorerId:'system-one',scorerVersion:'2',value:.9,passed:true,reason:'Weighted relevance questions',
+    decision:{metric:'AnswerRelevancyMetric',mode:'system_one',questions:{q_0:{text:'Is the whole answer relevant?',weight:2}},
+     decisions:[{nouls:{q_0:{probability:.9}}}]}}]};
+ const skippedSample={...sample,id:'refund-unscored',scores:[]};
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('/samples?')
+  ? Response.json({items:[sample,skippedSample],total:2}) : Response.json({datasets:[],bindings})));
+ const user=userEvent.setup();
+ render(<ReportsPage evaluationId="eval-live" onSelect={vi.fn()}/>);
+ expect(await screen.findByText('Deterministic rule · Pass ≥ 1.00')).toBeTruthy();
+ await user.click(screen.getByRole('button',{name:'Dataset details'}));
+ const datasetDialog=within(screen.getByRole('dialog',{name:'Dataset details'}));
+ const benchmark=within(datasetDialog.getByRole('region',{name:'Refund benchmark'}));
+ expect(benchmark.getByText('v1')).toBeTruthy();
+ expect(benchmark.queryByText(/Other benchmark version/)).toBeNull();
+ await user.click(benchmark.getByText('Relevancy · System One · v2'));
+ expect(benchmark.getByText('System One · decision model · Pass ≥ 0.80')).toBeTruthy();
+ await user.click(benchmark.getByRole('button',{name:'Show benchmark samples'}));
+ expect(screen.queryByRole('dialog',{name:'Dataset details'})).toBeNull();
+ expect(screen.getByLabelText('Filter samples by benchmark')).toHaveProperty('value','refund');
+ await user.click(within(await screen.findByRole('row',{name:/refund-evidence/})).getByRole('button'));
+ const evidence=within(screen.getByRole('region',{name:'Evaluation evidence'}));
+ expect(evidence.getByText('final_state.verified')).toBeTruthy();
+ expect(evidence.getByText('1/2 statements counted as relevant')).toBeTruthy();
+ expect(evidence.getByText('The sky is blue.')).toBeTruthy();
+ expect(evidence.getByText('Irrelevant')).toBeTruthy();
+ expect(evidence.getByText('0.10')).toBeTruthy();
+ expect(evidence.getByText('What gets scored · Each extracted statement')).toBeTruthy();
+ expect(evidence.getByText('What gets scored · The full Agent answer')).toBeTruthy();
+ expect(evidence.getByText('Is the whole answer relevant?')).toBeTruthy();
+ expect(evidence.getByText('1.80')).toBeTruthy();
+ const caseInputs=evidence.getAllByText('Case passed to Answer Relevancy').at(-1)!;
+ await user.click(caseInputs);
+ expect(within(caseInputs.parentElement!).getByText('Where is my refund?')).toBeTruthy();
+ expect(within(caseInputs.parentElement!).getByText('The refund is pending.')).toBeTruthy();
+ await user.keyboard('{Escape}');
+ const viewHybrid=screen.getByRole('button',{name:'View evidence for Relevancy · Hybrid · Refund benchmark'});
+ await user.click(viewHybrid);
+ const hybridDialog=within(screen.getByRole('dialog',{name:'Evidence · Relevancy · Hybrid'}));
+ expect(await hybridDialog.findByRole('combobox',{name:'Sample'})).toHaveProperty('value','refund-evidence');
+ expect(hybridDialog.getByRole('option',{name:'refund-evidence · PASS · 0.50'})).toBeTruthy();
+ expect(hybridDialog.getByText('What gets scored · Each extracted statement')).toBeTruthy();
+ expect(hybridDialog.queryByText('Is the whole answer relevant?')).toBeNull();
+ expect(hybridDialog.queryByText('final_state.verified')).toBeNull();
+ await user.selectOptions(hybridDialog.getByRole('combobox',{name:'Sample'}),'refund-unscored');
+ expect(hybridDialog.getByText('No evaluator result was recorded for this sample.')).toBeTruthy();
+ await user.keyboard('{Escape}');
+ await waitFor(()=>expect(document.activeElement).toBe(viewHybrid));
+ await user.click(screen.getByRole('button',{name:'View evidence for Relevancy · System One · Refund benchmark'}));
+ const systemOneDialog=within(screen.getByRole('dialog',{name:'Evidence · Relevancy · System One'}));
+ expect(await systemOneDialog.findByText('Is the whole answer relevant?')).toBeTruthy();
+ expect(systemOneDialog.queryByText('The sky is blue.')).toBeNull();
 });
 
 it('compares datasets and filters sample details within the same evaluation',async()=>{

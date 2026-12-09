@@ -1,4 +1,5 @@
 import type {SampleResult} from './contracts';
+import type {ReactNode} from 'react';
 import {JsonPreview} from './ui';
 
 function object(value: unknown): Record<string, unknown> {
@@ -86,10 +87,10 @@ export function AgentSampleTrace({sample}: {sample: SampleResult}) {
   </div>;
 }
 
-export function AgentSampleDetails({sample}: {sample: SampleResult}) {
+export function AgentSampleDetails({sample, scoring, showTrace = true}: {sample: SampleResult; scoring?: ReactNode; showTrace?: boolean}) {
   const evidence = agentEvidence(sample);
   const answer = evidence.answer;
-  const prompt = text(sample.input.message) ?? text(sample.input.question);
+  const prompt = text(sample.input.prompt) ?? text(sample.input.message) ?? text(sample.input.question);
   const stats = [
     ['Model', evidence.model ?? '—'], ['Agent time', duration(sample.modelLatencyMs)],
     ['Input tokens', count(evidence.inputTokens)], ['Output tokens', count(evidence.outputTokens)],
@@ -102,10 +103,11 @@ export function AgentSampleDetails({sample}: {sample: SampleResult}) {
       {answer !== undefined ? <p className="whitespace-pre-wrap break-words text-sm">{answer}</p> : evidence.actual === undefined ? <p className="text-sm text-muted-foreground">No answer was recorded.</p> : <JsonPreview value={evidence.actual}/>}
       {evidence.resultStatus && <p className="text-xs text-muted-foreground">Returned status {evidence.resultStatus}{typeof sample.reference.status === 'string' && ` · Expected ${sample.reference.status}`}</p>}
     </section>
+    {scoring}
     <section className="space-y-2"><h3 className="font-medium">Usage</h3>
       <dl className="grid grid-cols-2 gap-3 rounded-lg border p-3 sm:grid-cols-3">{stats.map(([label,value]) => <div key={label}><dt className="text-xs text-muted-foreground">{label}</dt><dd className="text-sm font-medium tabular-nums">{value}</dd></div>)}</dl>
     </section>
-    <AgentSampleTrace sample={sample}/>
+    {showTrace && <AgentSampleTrace sample={sample}/>}
     <details><summary className="cursor-pointer text-sm font-medium">Raw input, output and reference</summary><JsonPreview value={{input:sample.input, output:sample.output, reference:sample.reference}}/></details>
   </div>;
 }

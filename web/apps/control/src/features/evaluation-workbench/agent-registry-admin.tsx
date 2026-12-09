@@ -139,7 +139,7 @@ export function AgentRegistryAdmin({ token, request }: { token: string; request:
       <section aria-label="Managed runtime profiles" className="space-y-2 rounded-md border p-3">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
-            <h3 className="text-sm font-semibold">Managed Codex profiles</h3>
+            <h3 className="text-sm font-semibold">Managed Agent profiles</h3>
             <p className="text-xs text-muted-foreground">Publish a new Agent version to adopt an updated profile. Managed Codex runs in Kubernetes.</p>
           </div>
           <Button type="button" variant="outline" size="sm"

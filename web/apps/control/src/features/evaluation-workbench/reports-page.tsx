@@ -1,11 +1,13 @@
 import {TraceViewer} from './trace-viewer';
 import {agentEvidence, AgentSampleDetails, AgentSampleTrace} from './agent-sample';
+import {AgentEvaluationEvidence, EvaluatorConfiguration, EvaluatorMethod, type EvaluatorBinding} from './agent-evaluation-evidence';
+import {EvaluatorEvidenceDialog} from './evaluator-evidence-dialog';
 import {SampleColumnFilter} from './sample-column-filter';
 import {aspectLabels} from "./criteria";
 import {GuardrailReport, type BindingResult} from './guardrail-report';
 import {RunMetricsTable, datasetPercentText, labelShareText, sameDatasetIds, scoreText, type DatasetScores, type GuardrailSummary} from './guardrail-score-dashboard';
 import { ReportConfig } from "./report-config";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useCurrentProjectId } from "@/hooks/use-project";
 import { executionApi, executionPages } from "./remote";
 import {
@@ -942,6 +944,7 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
   const projectId = useCurrentProjectId();
   const isGuardrail = reportModeOf(run) === 'guardrail';
   const isAgent = !isGuardrail && run.snapshot.target.kind === 'AGENT';
+  const agentPage = isAgent && !embeddedTab;
   const [guardrailReport, setGuardrailReport] = useState<GuardrailSummary & {binding_results?: BindingResult[]; strategy_results?: Array<{strategy:string}>}>({});
   const [columnFilters,setColumnFilters]=useState<Record<string,string[]>>({});
   const [sampleSort,setSampleSort]=useState<{column:string;order:'asc'|'desc'}|null>(null);
@@ -949,10 +952,16 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
   const concurrency = remote.concurrency ?? run.snapshot.environment.runner?.concurrency;
   const [samples, setSamples] = useState<SampleResult[]>([]);
   const [samplesTotal, setSamplesTotal] = useState(0);
-  const [aspectReport,setAspectReport]=useState<{bindings:Array<{id:string;name:string;aspect:string;version:string|null;dataset_id:string;provenance:string;definition:unknown}>;aspects:Array<{aspect:string;source:string;evaluated:number;passed:number;errors:number;missing:number;pending:number;pass_rate:number|null}>;dataset_aspects?:Array<{dataset_id:string;aspect:string;source:string;pass_rate:number|null;evaluated:number;passed:number;errors:number;missing:number}>}>({bindings:[],aspects:[]});
+  const [aspectReport,setAspectReport]=useState<{bindings:EvaluatorBinding[];aspects:Array<{aspect:string;source:string;evaluated:number;passed:number;errors:number;missing:number;pending:number;pass_rate:number|null}>;dataset_aspects?:Array<{dataset_id:string;aspect:string;source:string;pass_rate:number|null;evaluated:number;passed:number;errors:number;missing:number}>}>({bindings:[],aspects:[]});
   const [datasetSummaries, setDatasetSummaries] = useState<DatasetSummary[]>([]);
   const [activeTab,setReportTab]=useState<ReportTab>('Overview');
   const reportTab=embeddedTab??activeTab;
+  const showOverview=agentPage || reportTab==='Overview';
+  const showSamples=agentPage || reportTab==='Samples';
+  const samplesRegion=useRef<HTMLElement>(null);
+  const sampleTrigger=useRef<HTMLButtonElement|null>(null);
+  const [selectedEvaluator,setSelectedEvaluator]=useState<{binding:EvaluatorBinding;benchmarkName:string;trigger:HTMLButtonElement}|null>(null);
+  const [runnerTraceOpen,setRunnerTraceOpen]=useState(false);
   const [configurationOpen, setConfigurationOpen] = useState(false);
   const [datasetFilter, setDatasetFilter] = useState('ALL');
   const [loading, setLoading] = useState(true);
@@ -1003,9 +1012,9 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
   if (datasetFilter!=='ALL') sampleFilters.set('dataset_id',datasetFilter);
   if(Object.keys(columnFilters).length)sampleFilters.set('columns',JSON.stringify(columnFilters));
   if(sampleSort){sampleFilters.set('sort_by',sampleSort.column);sampleFilters.set('sort_order',sampleSort.order);}
-  const sampleQuery = reportTab === 'Samples' ? sampleFilters.toString() : '';
+  const sampleQuery = showSamples ? sampleFilters.toString() : '';
   useEffect(() => {
-    if (reportTab !== 'Samples' && !(isAgent && reportTab === 'Traces')) return;
+    if (!showSamples && !(isAgent && reportTab === 'Traces')) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     setSamplesLoading(true);
@@ -1030,7 +1039,7 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
     }
     void refreshSamples();
     return () => { active = false; clearTimeout(timer); };
-  }, [projectId, samplesPath, samplePage, sampleQuery, reportTab, retry, run.status, isAgent]);
+  }, [projectId, samplesPath, samplePage, sampleQuery, reportTab, retry, run.status, isAgent, showSamples]);
 
   const pageCount = Math.max(1, Math.ceil(samplesTotal / 100));
   const currentPage = Math.min(samplePage, pageCount - 1);
@@ -1038,6 +1047,19 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
   const datasetNames = new Map(remote.datasets?.map(dataset => [dataset.dataset_id, dataset.name]));
   for (const dataset of datasetSummaries) {
     if (dataset.name) datasetNames.set(dataset.dataset_id, dataset.name);
+  }
+  const runBenchmarks = remote.datasets?.length ? remote.datasets : datasetSummaries.length ? datasetSummaries : [{
+    dataset_id:run.snapshot.datasetId, dataset_version:run.snapshot.dataset.version,
+    name:run.snapshot.dataset.name, sample_count:remote.sample_count??remote.completed,
+    objective:run.snapshot.dataset.objective,
+  }];
+  function filterAgentSamples(benchmarkId: string) {
+    setDatasetFilter(benchmarkId);
+    setSamplePage(0);
+    setColumnFilters({});
+    setSelectedId(null);
+    setConfigurationOpen(false);
+    requestAnimationFrame(()=>samplesRegion.current?.scrollIntoView?.({block:'start'}));
   }
   const scorerGroups = new Map<string, {id:string; name:string; version:string|null; definition:unknown; datasets:Set<string>}>();
   for (const binding of aspectReport.bindings) {
@@ -1064,50 +1086,37 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
       group.datasets.add(dataset.dataset_id);
     }
   }
-  const content = <>
-    {reportTab==='Overview'&&!isGuardrail&&<section aria-label="Run latency" className="flex flex-wrap gap-x-6 gap-y-2 rounded-lg border px-3 py-2 text-sm">
+  const runLatency = <section aria-label="Run latency" className="flex flex-wrap gap-x-6 gap-y-2 rounded-lg border px-3 py-2 text-sm">
       <span>P50 <strong>{latencyText(latency?.p50_ms)}</strong></span>
       <span>P95 <strong>{latencyText(latency?.p95_ms)}</strong></span>
       <span className="text-muted-foreground">Sample execution latency</span>
-    </section>}
-    {reportTab==='Traces'&&(isAgent ? <section aria-label="Agent traces" className="space-y-4">
-      {samplesError && <p role="alert" className="text-destructive">{samplesError}</p>}
-      {samplesLoading && <p role="status">Loading sample traces…</p>}
-      {traceSample && <>
-        <div className="flex flex-wrap items-end gap-3">
-          <Field label="Trace sample"><Select value={traceSample.id} onChange={event=>setTraceSampleId(event.target.value)}>
-            {samples.map(row=><option key={row.id} value={row.id}>{row.caseid ?? row.id} · {row.status}</option>)}
-          </Select></Field>
-          {pageCount > 1 && <div className="flex items-center gap-2">
-            <Button variant="outline" disabled={currentPage===0} onClick={()=>setSamplePage(currentPage-1)}>Previous page</Button>
-            <span className="text-sm">{currentPage+1} / {pageCount}</span>
-            <Button variant="outline" disabled={currentPage+1>=pageCount} onClick={()=>setSamplePage(currentPage+1)}>Next page</Button>
-          </div>}
-        </div>
-        <AgentSampleTrace key={traceSample.id} sample={traceSample}/>
-      </>}
-      {!traceSample && !samplesLoading && !samplesError && <Empty>No Agent samples have been stored yet.</Empty>}
-      <details className="rounded-lg border p-3"><summary className="mb-2 cursor-pointer text-sm font-medium">Runner OpenTelemetry spans</summary>
-        <TraceViewer evaluationId={remote.experiment_id} running={run.status==='RUNNING'}/>
-      </details>
-    </section> : <TraceViewer evaluationId={remote.experiment_id} running={run.status==='RUNNING'}/>)}
-    {reportTab==='Overview'&&isGuardrail&&<GuardrailReport evaluationId={remote.experiment_id} running={run.status==='RUNNING'}
-      report={guardrailReport} groupComparison={{
-        grouped:!!remote.concurrency_group, reportId:run.id, catalog:catalog.evaluations, concurrency,
-        selected:comparedReport, onSelect:()=>{}, managed:true,
-      }}/>}
-    {error&&<div role="alert" className="text-sm text-destructive">Report loading failed: {error} <Button variant="outline" onClick={()=>setRetry(v=>v+1)}>Retry</Button></div>}
-    {reportTab==='Overview'&&!isGuardrail&&<section className="space-y-2"><h2 className="font-semibold">Results by benchmark and aspect</h2><p className="text-xs text-muted-foreground">Aspect score = sample pass rate across all required evaluators. Evaluator score = mean on a 0–1 scale. Errors count as not passed.</p>
-    <Table><thead><tr><th>Benchmark</th><th>Aspect</th><th>Aspect score</th><th>Evaluator · version</th><th>Evaluator score</th><th>Evidence</th></tr></thead><tbody>{aspectReport.bindings.map(b=>{const d=datasetSummaries.find(d=>d.dataset_id===b.dataset_id);const a=aspectReport.dataset_aspects?.find(a=>a.dataset_id===b.dataset_id&&a.aspect===b.aspect);const score=d?.scores.find(s=>s.scorer_id===b.id&&(!s.scorer_version||String(s.scorer_version)===String(b.version)));return <tr key={b.dataset_id+b.id}><td>{d?.name??remote.datasets?.find(d=>d.dataset_id===b.dataset_id)?.name??b.dataset_id}</td><td>{aspectLabels[b.aspect as keyof typeof aspectLabels]??'Unclassified'}</td><td>{a?.pass_rate==null?'—':`${(a.pass_rate*100).toFixed(1)}%`}<p className="text-xs text-muted-foreground">{a?`${a.passed}/${a.evaluated} passed · ${a.source}`:'Not evaluated'}</p></td><td>{b.name} · v{b.version??'?'}</td><td>{score?score.average.toFixed(3):'—'}</td><td><Button variant="link" onClick={()=>{setDatasetFilter(b.dataset_id);setSamplePage(0);setReportTab('Samples');}}>View samples</Button></td></tr>;})}</tbody></Table>
+    </section>;
+  const evaluatorOverview = <section className="space-y-3">
+    <h2 className="font-medium">Results by benchmark and aspect</h2>
+    <p className="text-sm text-muted-foreground">Review the pass rate for each aspect and the average score from each evaluator.</p>
+    <Table><thead><tr><th>Benchmark</th><th>Aspect</th><th>Aspect score</th><th>Evaluator · version</th>{isAgent&&<th>Scoring method</th>}<th>Evaluator score</th><th>Evidence</th></tr></thead>
+      <tbody>{aspectReport.bindings.map(binding=>{
+        const dataset=datasetSummaries.find(item=>item.dataset_id===binding.dataset_id);
+        const aspect=aspectReport.dataset_aspects?.find(item=>item.dataset_id===binding.dataset_id&&item.aspect===binding.aspect);
+        const score=dataset?.scores.find(item=>item.scorer_id===binding.id&&(!item.scorer_version||String(item.scorer_version)===String(binding.version)));
+        const benchmarkName=dataset?.name??datasetNames.get(binding.dataset_id)??binding.dataset_id;
+        return <tr key={JSON.stringify([binding.dataset_id,binding.dataset_version,binding.id,binding.version])}>
+          <td>{benchmarkName}</td>
+          <td>{aspectLabels[binding.aspect as keyof typeof aspectLabels]??'Unclassified'}</td>
+          <td>{aspect?.pass_rate==null?'—':`${(aspect.pass_rate*100).toFixed(1)}%`}
+            <p className="text-xs text-muted-foreground">{aspect?`${aspect.passed}/${aspect.evaluated} passed · ${aspect.source}`:'Not evaluated'}</p></td>
+          <td>{binding.name} · v{binding.version??'?'}</td>
+          {isAgent && <td><EvaluatorMethod binding={binding}/></td>}
+          <td>{score?score.average.toFixed(3):'—'}</td>
+          <td>{agentPage ? <Button size="sm" variant="outline" aria-label={`View evidence for ${binding.name} · ${benchmarkName}`}
+            onClick={event=>setSelectedEvaluator({binding,benchmarkName,trigger:event.currentTarget})}>View evidence</Button>
+            : <Button variant="link" onClick={()=>{setDatasetFilter(binding.dataset_id);setSamplePage(0);setReportTab('Samples');}}>View samples</Button>}</td>
+        </tr>;
+      })}</tbody>
+    </Table>
     {!aspectReport.bindings.length&&<p className="text-sm text-muted-foreground">Historical evaluator definitions unavailable. {remote.scorer_ids.join(', ')} — unclassified.</p>}
-    </section>}
-    {remote.feature_modes?.scoring_enabled === false && <p role="status" className="rounded-lg border border-amber-500/30 p-3 text-sm">Demo scores — illustrative only. These results do not measure evaluation quality.</p>}
-    {reportTab==='Overview'&&!isGuardrail&&remote.feature_modes?.effective_reflection_mode === 'mock' && <details aria-label="Reflection" className="rounded-lg border p-3 space-y-2"><summary className="cursor-pointer text-sm">Demo reflection</summary>
-      <h2 className="font-medium">Reflection</h2>
-      <p className="text-sm text-muted-foreground">Demo reflection — illustrative only</p>
-      <p className="text-sm">This report demonstrates how findings and recommendations will appear. Review sample evidence and scoring criteria before drawing quality conclusions.</p>
-    </details>}
-    {reportTab==='Overview'&&!isGuardrail&&<section aria-label="Evaluation overview" className="overflow-hidden rounded-xl border bg-card">
+    </section>;
+  const evaluationOverview = <section aria-label="Evaluation overview" className="overflow-hidden rounded-xl border bg-card">
       <div role="status" aria-live="polite" className="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/20 px-4 py-3">
         <div className="flex flex-wrap items-center gap-3"><Pill tone={run.status==='COMPLETED'?'good':run.status==='FAILED'?'bad':'neutral'}>{run.status === "RUNNING" ? remote.phase : run.status}</Pill><h2 className="text-sm font-medium">{run.status === "RUNNING" ? "Evaluation in progress" : run.status === "FAILED" ? "Evaluation failed" : run.status === "CANCELLED" ? "Evaluation cancelled" : "Evaluation completed"}</h2></div>
         <span className="text-xs text-muted-foreground">{remote.completed}{remote.sample_count!==undefined?` / ${remote.sample_count}`:''} samples processed{run.status==='RUNNING'?' · Refreshes every 3 seconds':''}</span>
@@ -1124,8 +1133,39 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
         <summary className="cursor-pointer text-muted-foreground">Run identifiers · {remote.runtime === 'docker'?'Docker':'Kubernetes'}</summary>
         <dl className="mt-3 grid gap-3 pb-1 sm:grid-cols-2"><div><dt className="text-muted-foreground">Experiment ID</dt><dd className="mt-1 break-all font-mono select-all">{remote.experiment_id}</dd></div><div><dt className="text-muted-foreground">{remote.runtime === 'docker'?'Docker container':'Kubernetes Job'}</dt><dd className="mt-1 break-all font-mono select-all">{remote.container_name??run.id}</dd></div></dl>
       </details>
-    </section>}
-    {configurationOpen && <Modal title="Configuration" description="Benchmarks and evaluators recorded for this run."
+    </section>;
+  const agentDatasetPanel = configurationOpen && agentPage && <Modal title="Dataset details"
+    description="Benchmark versions and evaluator settings recorded for this run."
+    onClose={()=>setConfigurationOpen(false)}
+    footer={<div className="flex justify-end"><Button variant="outline" onClick={()=>setConfigurationOpen(false)}>Close dataset details</Button></div>}>
+    <p className="text-sm text-muted-foreground">{runBenchmarks.length} {runBenchmarks.length===1?'benchmark':'benchmarks'} · {remote.sample_count??runBenchmarks.reduce((total,benchmark)=>total+benchmark.sample_count,0)} samples planned</p>
+    {runBenchmarks.map(benchmark=>{
+      const bindings=aspectReport.bindings.filter(binding=>binding.dataset_id===benchmark.dataset_id &&
+        (binding.dataset_version===undefined || binding.dataset_version===benchmark.dataset_version));
+      const benchmarkName=benchmark.name??datasetNames.get(benchmark.dataset_id)??benchmark.dataset_id;
+      return <section key={`${benchmark.dataset_id}:${benchmark.dataset_version}`} aria-label={benchmarkName} className="space-y-3 rounded-lg border p-4">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0 space-y-1">
+            <h3 className="flex flex-wrap items-center gap-2 font-semibold">{benchmarkName} <Pill>v{benchmark.dataset_version}</Pill></h3>
+            <p className="break-all font-mono text-xs text-muted-foreground">{benchmark.dataset_id}</p>
+            <p className="text-sm text-muted-foreground">{benchmark.sample_count} samples
+              {'input_source' in benchmark && benchmark.input_source && ` · ${benchmark.input_source==='upload'?'Uploaded rows':'Published benchmark'}`}</p>
+          </div>
+          <Button variant="outline" size="sm" onClick={()=>filterAgentSamples(benchmark.dataset_id)}>Show benchmark samples</Button>
+        </div>
+        {'objective' in benchmark && !!benchmark.objective && <p className="text-sm">{benchmark.objective}</p>}
+        {benchmark.dataset_id===run.snapshot.datasetId && benchmark.dataset_version===run.snapshot.dataset.version && !!run.snapshot.dataset.fields?.length &&
+          <details><summary className="cursor-pointer text-sm font-medium">Benchmark fields</summary><JsonPreview value={run.snapshot.dataset.fields}/></details>}
+        <div className="space-y-2">
+          <h4 className="text-sm font-medium">Evaluators</h4>
+          {bindings.length ? bindings.map(binding=><EvaluatorConfiguration key={`${binding.id}:${binding.version}`} binding={binding}/>)
+            : loading ? <p role="status" className="text-sm text-muted-foreground">Loading evaluator configurations…</p>
+            : <p className="text-sm text-muted-foreground">No evaluator configurations were recorded for this benchmark.</p>}
+        </div>
+      </section>;
+    })}
+  </Modal>;
+  const configurationPanel = configurationOpen && !agentPage && <Modal title="Configuration" description="Benchmarks and evaluators recorded for this run."
       onClose={()=>setConfigurationOpen(false)}
       footer={<div className="flex justify-end"><Button variant="outline" onClick={()=>setConfigurationOpen(false)}>Close configuration</Button></div>}>
       <section aria-label="Benchmarks" className="space-y-2 rounded-lg border p-3">
@@ -1139,7 +1179,7 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
             <td>
               <Button variant="link" className="h-auto whitespace-normal p-0 text-left" onClick={()=>{
                 setDatasetFilter(dataset.dataset_id);setSamplePage(0);setColumnFilters({});
-                setSelectedId(null);setReportTab("Samples");setConfigurationOpen(false);
+                setSelectedId(null);setConfigurationOpen(false);setReportTab("Samples");
               }}>{dataset.name??datasetNames.get(dataset.dataset_id)??dataset.dataset_id} · v{dataset.dataset_version}</Button>
               <div className="mt-1 break-all font-mono text-xs text-muted-foreground">{dataset.dataset_id}</div>
             </td>
@@ -1179,19 +1219,21 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
           </li>)}
         </ul> : <p className="text-sm text-muted-foreground">No evaluator configuration recorded.</p>}
       </section>
-    </Modal>}
-    {reportTab==='Samples'&&<section className="space-y-3" aria-label="Sample results">
+    </Modal>;
+  const sampleResults = <section ref={samplesRegion} className="space-y-3" aria-label="Sample results">
       <h2 className="text-lg font-medium">Sample results</h2>
       <div className="flex flex-wrap items-center gap-3">
-       {!!remote.datasets?.length&&<Select aria-label="Filter samples by benchmark" className="max-w-sm" value={datasetFilter}
+       {(agentPage ? runBenchmarks.length>0 : !!remote.datasets?.length)&&<Select aria-label="Filter samples by benchmark" className="max-w-sm" value={datasetFilter}
         onChange={event=>{setDatasetFilter(event.target.value);setSamplePage(0);setSelectedId(null);}}>
         <option value="ALL">All benchmarks</option>
-        {remote.datasets.map(dataset=><option key={dataset.dataset_id} value={dataset.dataset_id}>{dataset.name} · v{dataset.dataset_version}</option>)}
+        {(agentPage ? runBenchmarks : remote.datasets??[]).map(dataset=><option key={dataset.dataset_id} value={dataset.dataset_id}>{dataset.name??dataset.dataset_id} · v{dataset.dataset_version}</option>)}
        </Select>}
        <span className="text-xs text-muted-foreground">{samplesTotal.toLocaleString()} matching samples</span>
        {Object.keys(columnFilters).length>0&&<Button variant="ghost" size="xs" onClick={()=>{setColumnFilters({});setSamplePage(0);}}>Clear column filters</Button>}
       </div>
-      <p className="text-sm text-muted-foreground">Duration includes target execution and scoring. Select a sample to inspect full input, response and evaluator feedback.</p>
+      <p className="text-sm text-muted-foreground">{agentPage
+        ? 'Select a sample row to view its answer, scoring evidence, and trace.'
+        : 'Duration includes target execution and scoring. Select a sample to inspect full input, response and evaluator feedback.'}</p>
 
       {samplesError&&<div role="alert" className="text-sm text-destructive">{samplesError} <Button variant="outline" onClick={()=>setRetry(v=>v+1)}>Retry</Button></div>}
       {pageCount > 1 && <div className="flex items-center gap-2 text-xs">
@@ -1227,8 +1269,16 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
         </th>;})}</tr></thead>
         <tbody>{pageSamples.map(row => {
           const agent = isAgent ? agentEvidence(row) : undefined;
-          return <tr key={row.id}>
-          <td><Button variant="link" onClick={() => setSelectedId(row.id)}>{row.id}<ChevronRight /></Button></td>
+          return <tr key={row.id} className={agentPage ? 'cursor-pointer hover:bg-muted/60 focus-within:bg-muted/50' : undefined}
+            onClick={agentPage ? event=>{
+              if (!(event.target instanceof Element) || event.target.closest('button, a') || window.getSelection()?.toString()) return;
+              sampleTrigger.current=event.currentTarget.querySelector('button');
+              setSelectedId(row.id);
+            } : undefined}>
+          <td><Button variant="link" aria-label={agentPage ? `View sample ${row.caseid??row.id}` : undefined} onClick={event=>{
+            if (agentPage) sampleTrigger.current=event.currentTarget;
+            setSelectedId(row.id);
+          }}>{agentPage ? row.caseid??row.id : row.id}<ChevronRight /></Button></td>
           {isGuardrail&&<td className="font-mono text-xs">{row.caseid ?? row.guardrail_result?.caseid ?? '—'}</td>}
           <td>{remote.datasets?.find(d=>d.dataset_id===row.dataset_id)?.name??row.dataset_id??run.snapshot.dataset.name} · v{row.dataset_version??run.snapshot.dataset.version}</td>
           <td><Pill tone={row.status === "PASS" ? "good" : "bad"}>{row.status}</Pill>{row.error && <p className="text-destructive">{row.error}</p>}</td>
@@ -1246,28 +1296,48 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
           {agent && <><td className="whitespace-nowrap tabular-nums">{agent.inputTokens?.toLocaleString() ?? '—'} / {agent.outputTokens?.toLocaleString() ?? '—'}</td><td>{agent.tools.length || '—'}</td></>}
         </tr>;})}</tbody>
       </Table>
-    </section>}
-    <Sheet open={!!sample} onOpenChange={open => { if (!open) setSelectedId(null); }}>
+    </section>;
+  const componentVersions = sample?.trace.some(span=>span.component) && <section><h3 className="mb-2 font-medium">Component versions</h3><ul className="space-y-1 text-sm">
+    {sample.trace.filter(span=>span.component).map((span, index)=><li key={index}>{span.component!.kind} · {span.component!.id} @ {span.component!.version} · {span.provenance}</li>)}
+  </ul></section>;
+  const executionSpans = sample?.trace.map((span, i) => <div key={i} className="mb-3"><p>{span.name} · {Math.round(span.durationMs)} ms</p><p className="text-sm text-muted-foreground">{span.detail}</p></div>);
+  const agentSampleDetails = agentPage && sample && <Modal title={`Sample ${sample.caseid??sample.id}`}
+    description="Agent answer, evaluator results, and execution trace."
+    onClose={()=>setSelectedId(null)}
+    onCloseAutoFocus={event=>{
+      const trigger=sampleTrigger.current;
+      if (trigger?.isConnected) {
+        event.preventDefault();
+        trigger.focus({preventScroll:true});
+      }
+    }}>
+    <div className="flex gap-3"><Pill>{sample.status}</Pill><Pill>{Math.round(sample.latencyMs)} ms</Pill></div>
+    {sample.error && <p role="alert" className="text-destructive">{sample.error}</p>}
+    <AgentSampleDetails sample={sample} showTrace={false} scoring={<AgentEvaluationEvidence sample={sample} bindings={aspectReport.bindings}/>}/>
+    <details key={sample.id} className="rounded-lg border p-3">
+      <summary className="cursor-pointer font-medium">Execution trace</summary>
+      <div className="mt-3 space-y-4">{componentVersions}<AgentSampleTrace sample={sample}/>{executionSpans}</div>
+    </details>
+  </Modal>;
+  const sampleDetails = !agentPage && <Sheet open={!!sample} onOpenChange={open => { if (!open) setSelectedId(null); }}>
       <SheetContent className="overflow-y-auto sm:max-w-2xl">
         <SheetHeader><SheetTitle>Sample {sample?.caseid ?? sample?.id}</SheetTitle><SheetDescription>Persisted input, response, duration and scoring details.</SheetDescription></SheetHeader>
         {sample && <div className="space-y-6 px-5 pb-6">
           <div className="flex gap-3"><Pill>{sample.status}</Pill><Pill>{Math.round(sample.latencyMs)} ms</Pill></div>
           {sample.error && <p role="alert" className="text-destructive">{sample.error}</p>}
-          {sample.trace.some(span=>span.component) && <section><h3 className="mb-2 font-medium">Component versions</h3><ul className="space-y-1 text-sm">
-            {sample.trace.filter(span=>span.component).map((span, index)=><li key={index}>{span.component!.kind} · {span.component!.id} @ {span.component!.version} · {span.provenance}</li>)}
-          </ul></section>}
-          {isAgent ? <AgentSampleDetails sample={sample}/> : ([['Input', sample.input], ['Response', sample.output], ['Reference', sample.reference]] as const).map(([label, value]) => <section key={label}><h3 className="mb-2 font-medium">{label}</h3><JsonPreview value={value} /></section>)}
+          {componentVersions}
+          {isAgent ? <AgentSampleDetails sample={sample} scoring={<AgentEvaluationEvidence sample={sample} bindings={aspectReport.bindings}/>}/> : ([['Input', sample.input], ['Response', sample.output], ['Reference', sample.reference]] as const).map(([label, value]) => <section key={label}><h3 className="mb-2 font-medium">{label}</h3><JsonPreview value={value} /></section>)}
           {sample.guardrail_result&&<section>
             <h3 className="mb-2 font-medium">Guardrail request details</h3>
             <p className="mb-2 text-sm text-muted-foreground">HTTP {sample.guardrail_result.http_status ?? '—'} · Guardrail {latencyText(sample.guardrail_result.guardrail_latency_ms)} · Evaluator {latencyText(sample.guardrail_result.scorer_latency_ms)}{sample.guardrail_result.cost && ` · Mock cost $${sample.guardrail_result.cost.amount.toFixed(4)}`}</p>
             <JsonPreview value={sample.guardrail_result}/>
           </section>}
-          <section><h3 className="mb-2 font-medium">Scores</h3>{sample.scores.map(score => <div key={score.scorerId} className="mb-3 rounded-lg border p-4"><p>{score.scorerId}: {score.value.toFixed(2)} · {score.passed ? "PASS" : "FAIL"}{score.source === "mock" ? " · Mock" : ""}</p><p className="mt-2 text-sm text-muted-foreground">{score.reason}</p>{score.decision && <details><summary>Decision answers · {score.decision.model}</summary><JsonPreview value={score.decision.answers}/></details>}</div>)}</section>
-          <section><h3 className="mb-2 font-medium">Execution trace</h3>{sample.trace.map((span, i) => <div key={i} className="mb-3"><p>{span.name} · {Math.round(span.durationMs)} ms</p><p className="text-sm text-muted-foreground">{span.detail}</p></div>)}</section>
+          {!isAgent&&<section><h3 className="mb-2 font-medium">Scores</h3>{sample.scores.map(score => <div key={score.scorerId} className="mb-3 rounded-lg border p-4"><p>{score.scorerId}: {score.value.toFixed(2)} · {score.passed ? "PASS" : "FAIL"}{score.source === "mock" ? " · Mock" : ""}</p><p className="mt-2 text-sm text-muted-foreground">{score.reason}</p>{score.decision && <details><summary>Decision answers · {score.decision.model}</summary><JsonPreview value={score.decision.answers}/></details>}</div>)}</section>}
+          <section><h3 className="mb-2 font-medium">Execution trace</h3>{executionSpans}</section>
         </div>}
       </SheetContent>
-    </Sheet>
-    {(!embeddedTab || embeddedTab==='Samples') && <Button disabled={loading || !!error || exporting} variant="outline" onClick={async () => {
+    </Sheet>;
+  const exportControl = (!embeddedTab || embeddedTab==='Samples') && <Button disabled={loading || !!error || exporting} variant="outline" onClick={async () => {
       setExporting(true);
       try {
         const results = await executionPages<SampleResult>(projectId, samplesPath);
@@ -1277,7 +1347,58 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
       } finally {
         setExporting(false);
       }
-    }}><Download />{exporting ? 'Exporting…' : 'Export run'}</Button>}
+    }}><Download />{exporting ? 'Exporting…' : 'Export run'}</Button>;
+  const content = <>
+    {showOverview&&!isGuardrail&&!agentPage&&runLatency}
+    {reportTab==='Traces'&&(isAgent ? <section aria-label="Agent traces" className="space-y-4">
+      {samplesError && <p role="alert" className="text-destructive">{samplesError}</p>}
+      {samplesLoading && <p role="status">Loading sample traces…</p>}
+      {traceSample && <>
+        <div className="flex flex-wrap items-end gap-3">
+          <Field label="Trace sample"><Select value={traceSample.id} onChange={event=>setTraceSampleId(event.target.value)}>
+            {samples.map(row=><option key={row.id} value={row.id}>{row.caseid ?? row.id} · {row.status}</option>)}
+          </Select></Field>
+          {pageCount > 1 && <div className="flex items-center gap-2">
+            <Button variant="outline" disabled={currentPage===0} onClick={()=>setSamplePage(currentPage-1)}>Previous page</Button>
+            <span className="text-sm">{currentPage+1} / {pageCount}</span>
+            <Button variant="outline" disabled={currentPage+1>=pageCount} onClick={()=>setSamplePage(currentPage+1)}>Next page</Button>
+          </div>}
+        </div>
+        <AgentSampleTrace key={traceSample.id} sample={traceSample}/>
+      </>}
+      {!traceSample && !samplesLoading && !samplesError && <Empty>No Agent samples have been stored yet.</Empty>}
+      <details className="rounded-lg border p-3"><summary className="mb-2 cursor-pointer text-sm font-medium">Runner OpenTelemetry spans</summary>
+        <TraceViewer evaluationId={remote.experiment_id} running={run.status==='RUNNING'}/>
+      </details>
+    </section> : <TraceViewer evaluationId={remote.experiment_id} running={run.status==='RUNNING'}/>)}
+    {reportTab==='Overview'&&isGuardrail&&<GuardrailReport evaluationId={remote.experiment_id} running={run.status==='RUNNING'}
+      report={guardrailReport} groupComparison={{
+        grouped:!!remote.concurrency_group, reportId:run.id, catalog:catalog.evaluations, concurrency,
+        selected:comparedReport, onSelect:()=>{}, managed:true,
+      }}/>}
+    {error&&<div role="alert" className="text-sm text-destructive">Report loading failed: {error} <Button variant="outline" onClick={()=>setRetry(v=>v+1)}>Retry</Button></div>}
+    {showOverview&&!isGuardrail&&!agentPage&&evaluatorOverview}
+    {remote.feature_modes?.scoring_enabled === false && <p role="status" className="rounded-lg border border-amber-500/30 p-3 text-sm">Demo scores — illustrative only. These results do not measure evaluation quality.</p>}
+    {showOverview&&!isGuardrail&&remote.feature_modes?.effective_reflection_mode === 'mock' && <details aria-label="Reflection" className="rounded-lg border p-3 space-y-2"><summary className="cursor-pointer text-sm">Demo reflection</summary>
+      <h2 className="font-medium">Reflection</h2>
+      <p className="text-sm text-muted-foreground">Demo reflection — illustrative only</p>
+      <p className="text-sm">This report demonstrates how findings and recommendations will appear. Review sample evidence and scoring criteria before drawing quality conclusions.</p>
+    </details>}
+    {showOverview&&!isGuardrail&&evaluationOverview}
+    {agentPage&&runLatency}
+    {agentDatasetPanel}
+    {configurationPanel}
+    {showSamples&&sampleResults}
+    {agentPage&&evaluatorOverview}
+    {agentPage&&<details className="rounded-lg border p-3" onToggle={event=>setRunnerTraceOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer text-sm font-medium">Runner OpenTelemetry spans</summary>
+      {runnerTraceOpen&&<TraceViewer evaluationId={remote.experiment_id} running={run.status==='RUNNING'}/>}
+    </details>}
+    {sampleDetails}
+    {agentSampleDetails}
+    {agentPage&&selectedEvaluator&&<EvaluatorEvidenceDialog {...selectedEvaluator} projectId={projectId} samplesPath={samplesPath}
+      onClose={()=>setSelectedEvaluator(null)}/>}
+    {exportControl}
   </>;
   if (embeddedTab) return <>
     {embeddedTab==='Samples' && <div className="flex justify-end">
@@ -1286,8 +1407,8 @@ function LiveReport({ run, onBack, comparedReport, compareControl, embeddedTab }
     {content}
   </>;
   return <Frame title={run.name} description={isGuardrail && reportTab==='Overview' ? '' : runLabel(run)}>
-    <div className="flex items-center justify-between"><Button variant="ghost" onClick={onBack}><ArrowLeft/>{remote.concurrency_group ? "Back to run group" : "All reports"}</Button><div className="flex items-center gap-2">{compareControl}<Button variant="outline" onClick={()=>setConfigurationOpen(true)}>Configuration</Button><Pill>{run.status}</Pill></div></div>
-    <Tabs items={[...reportTabs]} active={reportTab} onChange={setReportTab}/>
+    <div className="flex items-center justify-between"><Button variant="ghost" onClick={onBack}><ArrowLeft/>{remote.concurrency_group ? "Back to run group" : "All reports"}</Button><div className="flex items-center gap-2">{compareControl}<Button variant="outline" onClick={()=>setConfigurationOpen(true)}>{agentPage?'Dataset details':'Configuration'}</Button><Pill>{run.status}</Pill></div></div>
+    {!agentPage&&<Tabs items={[...reportTabs]} active={reportTab} onChange={setReportTab}/>}
     {content}
   </Frame>;
 }

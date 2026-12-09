@@ -47,7 +47,7 @@ export function ScorersPage({agentWorkspace=false}:{agentWorkspace?:boolean} = {
   const [aspect,setAspect]=useState("ALL");
   const [query, setQuery] = useState("");
   const [engine, setEngine] = useState("ALL");
-  const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>(agentWorkspace ? 'agent' : 'all');
   const {tags, ready, error, saveType} = useTargetTypes(useCurrentProjectId(), agentWorkspace);
   const typeOf = (id: string) => resourceType(tags, 'evaluators', id);
   const scorers = state.scorers.filter(

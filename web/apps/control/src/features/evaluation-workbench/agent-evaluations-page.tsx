@@ -79,7 +79,7 @@ export function AgentEvaluationsPage({section, datasetId, manage, onSectionChang
   const [loaded, setLoaded] = useState(false);
   const [reload, setReload] = useState(0);
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
-  const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>('agent');
   const [tags, setTags] = useState<TypeTag[]>([]);
   const usesCatalog = section === 'Datasets' || section === 'Evaluation';
 
