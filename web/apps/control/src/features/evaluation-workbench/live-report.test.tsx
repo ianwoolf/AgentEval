@@ -230,13 +230,13 @@ it('explains refund scores using run thresholds, rule evidence, decision questio
  run.snapshot={...run.snapshot,target:{...run.snapshot.target,kind:'AGENT'}};
  run.remote!.datasets=[{dataset_id:'refund',dataset_version:1,name:'Refund benchmark',sample_count:1}];
  const bindings=[
-  {id:'order',name:'Order verification',version:'1',dataset_id:'refund',threshold:1,definition:{execution:{engine:'rule',operator:'equals',actual:'final_state.verified',literal:true}}},
+  {id:'order',name:'Order verification',version:'1',dataset_id:'refund',threshold:1,definition:{execution:{engine:'rule',operator:'equals',actual:'final_state.order_check.verified_before_submission',literal:true}}},
   {id:'model',name:'Relevancy · Hybrid',version:'1',dataset_id:'refund',threshold:.5,definition:{execution:{engine:'decision',eval_mode:'hybrid'}}},
   {id:'system-one',name:'Relevancy · System One',version:'2',dataset_id:'refund',threshold:.8,definition:{execution:{engine:'decision',eval_mode:'system_one'}}},
   {id:'another-version',name:'Other benchmark version',version:'1',dataset_id:'refund',dataset_version:2},
  ];
  const sample={id:'refund-evidence',dataset_id:'refund',status:'PASS',latencyMs:1,costUsd:0,trace:[],input:{prompt:'Where is my refund?'},reference:{},
-  output:{actual_output:'The refund is pending.',final_state:{verified:true}},
+  output:{actual_output:'The refund is pending.',final_state:{order_check:{verified_before_submission:true,pending_refund_ids:['RF-4471']}}},
   scores:[{scorerId:'order',scorerVersion:'1',value:1,passed:true,reason:'equals: matched'},{scorerId:'model',scorerVersion:'1',value:.5,passed:true,reason:'Generated summary',
    decision:{metric:'AnswerRelevancyMetric',mode:'hybrid',confidence:.8,decisions:[{nouls:{statement_0:{probability:.9},statement_1:{probability:.1}}}],
     statements:[{text:'The refund is pending.',verdict:'yes'},{text:'The sky is blue.',verdict:'no'}]}},
@@ -261,16 +261,23 @@ it('explains refund scores using run thresholds, rule evidence, decision questio
  expect(screen.getByLabelText('Filter samples by benchmark')).toHaveProperty('value','refund');
  await user.click(within(await screen.findByRole('row',{name:/refund-evidence/})).getByRole('button'));
  const evidence=within(screen.getByRole('region',{name:'Evaluation evidence'}));
- expect(evidence.getByText('final_state.verified')).toBeTruthy();
- expect(evidence.getByText('1/2 statements counted as relevant')).toBeTruthy();
+ expect(evidence.getByText('Order verified before the refund request')).toBeTruthy();
+ expect(evidence.getByText('Pending refund receipt · RF-4471')).toBeTruthy();
+ expect(evidence.getByText('Rule inputs').parentElement).toHaveProperty('open',false);
+ expect(evidence.getByText('1 of 2 statements counted as relevant')).toBeTruthy();
+ const statements=evidence.getByText('See each statement and its verdict');
+ expect(statements.parentElement).toHaveProperty('open',false);
+ await user.click(statements);
  expect(evidence.getByText('The sky is blue.')).toBeTruthy();
  expect(evidence.getByText('Irrelevant')).toBeTruthy();
  expect(evidence.getByText('0.10')).toBeTruthy();
- expect(evidence.getByText('What gets scored · Each extracted statement')).toBeTruthy();
- expect(evidence.getByText('What gets scored · The full Agent answer')).toBeTruthy();
+ expect(evidence.getByText('How well each statement addresses the request')).toBeTruthy();
+ expect(evidence.getByText('How well the whole answer addresses the request')).toBeTruthy();
+ await user.click(evidence.getByText('See the questions and how the score is calculated'));
  expect(evidence.getByText('Is the whole answer relevant?')).toBeTruthy();
  expect(evidence.getByText('1.80')).toBeTruthy();
- const caseInputs=evidence.getAllByText('Case passed to Answer Relevancy').at(-1)!;
+ expect(evidence.getByText('Total · 1.80 ÷ 2 = 0.90')).toBeTruthy();
+ const caseInputs=evidence.getAllByText('Read the user request and Agent answer').at(-1)!;
  await user.click(caseInputs);
  expect(within(caseInputs.parentElement!).getByText('Where is my refund?')).toBeTruthy();
  expect(within(caseInputs.parentElement!).getByText('The refund is pending.')).toBeTruthy();
@@ -280,16 +287,17 @@ it('explains refund scores using run thresholds, rule evidence, decision questio
  const hybridDialog=within(screen.getByRole('dialog',{name:'Evidence · Relevancy · Hybrid'}));
  expect(await hybridDialog.findByRole('combobox',{name:'Sample'})).toHaveProperty('value','refund-evidence');
  expect(hybridDialog.getByRole('option',{name:'refund-evidence · PASS · 0.50'})).toBeTruthy();
- expect(hybridDialog.getByText('What gets scored · Each extracted statement')).toBeTruthy();
+ expect(hybridDialog.getByText('How well each statement addresses the request')).toBeTruthy();
  expect(hybridDialog.queryByText('Is the whole answer relevant?')).toBeNull();
- expect(hybridDialog.queryByText('final_state.verified')).toBeNull();
+ expect(hybridDialog.queryByText('Order verified before the refund request')).toBeNull();
  await user.selectOptions(hybridDialog.getByRole('combobox',{name:'Sample'}),'refund-unscored');
  expect(hybridDialog.getByText('No evaluator result was recorded for this sample.')).toBeTruthy();
  await user.keyboard('{Escape}');
  await waitFor(()=>expect(document.activeElement).toBe(viewHybrid));
  await user.click(screen.getByRole('button',{name:'View evidence for Relevancy · System One · Refund benchmark'}));
  const systemOneDialog=within(screen.getByRole('dialog',{name:'Evidence · Relevancy · System One'}));
- expect(await systemOneDialog.findByText('Is the whole answer relevant?')).toBeTruthy();
+ await user.click(await systemOneDialog.findByText('See the questions and how the score is calculated'));
+ expect(systemOneDialog.getByText('Is the whole answer relevant?')).toBeTruthy();
  expect(systemOneDialog.queryByText('The sky is blue.')).toBeNull();
 });
 

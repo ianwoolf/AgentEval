@@ -32,17 +32,20 @@ export function Frame({
   description,
   action,
   children,
+  compact = false,
 }: {
   title: string;
   description: string;
   action?: ReactNode;
   children: ReactNode;
+  compact?: boolean;
 }) {
   return (
     <EvaluationLayerPageFrame
       title={title}
       description={description}
       action={action}
+      compact={compact}
     >
       {!evaluationRuntime().standalone&&<div className="flex items-center gap-2 rounded-lg border border-amber-500/20 bg-amber-500/5 px-4 py-2 text-xs text-muted-foreground">
         <FlaskConical className="size-4 shrink-0 text-amber-600" />
@@ -56,17 +59,20 @@ export function Frame({
 }
 export function Field({
   label,
+  displayLabel,
   hint,
   children,
 }: {
   label: string;
+  displayLabel?: string;
   hint?: string;
   children: ReactNode;
 }) {
   const id = useId();
   return (
     <label className="grid gap-2 text-sm">
-      <span id={id} className="font-medium">
+      {displayLabel && <span aria-hidden="true" className="font-medium">{displayLabel}</span>}
+      <span id={id} className={displayLabel ? "sr-only" : "font-medium"}>
         {label}
       </span>
       {isValidElement(children)
@@ -129,6 +135,7 @@ export function Modal({
   children,
   footer,
   onCloseAutoFocus,
+  compact = false,
 }: {
   title: string;
   description: string;
@@ -136,6 +143,7 @@ export function Modal({
   children: ReactNode;
   footer?: ReactNode;
   onCloseAutoFocus?: ComponentProps<typeof DialogContent>['onCloseAutoFocus'];
+  compact?: boolean;
 }) {
   return (
     <Dialog
@@ -145,12 +153,12 @@ export function Modal({
       }}
     >
       <DialogContent onCloseAutoFocus={onCloseAutoFocus} className={`sm:w-[min(calc(100%-2rem),60rem)] ${footer ? "grid-rows-[auto_minmax(0,1fr)_auto]" : "grid-rows-[auto_minmax(0,1fr)]"}`}>
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
+        <DialogHeader className={compact ? "px-4 py-3 pr-14" : undefined}>
+          <DialogTitle className={compact ? "text-lg" : undefined}>{title}</DialogTitle>
+          <DialogDescription className={compact ? "text-xs leading-4" : undefined}>{description}</DialogDescription>
         </DialogHeader>
-        <div className="min-h-0 space-y-3 overflow-y-auto p-4">{children}</div>
-        {footer && <div className="shrink-0 space-y-3 border-t bg-background px-6 py-4">{footer}</div>}
+        <div className={`min-h-0 overflow-y-auto ${compact ? "space-y-2.5 px-4 py-3" : "space-y-3 p-4"}`}>{children}</div>
+        {footer && <div className={`shrink-0 border-t bg-background ${compact ? "px-4 py-2" : "space-y-3 px-6 py-4"}`}>{footer}</div>}
       </DialogContent>
     </Dialog>
   );
@@ -162,21 +170,31 @@ export function Empty({ children }: { children: ReactNode }) {
     </div>
   );
 }
+export function CatalogTable({children}: {children: ReactNode}) {
+  return <div className="overflow-x-auto rounded-md border bg-card">
+    <table className="w-full min-w-[32rem] table-fixed border-collapse text-sm [&_td]:border-t [&_td]:px-2.5 [&_td]:py-1.5 [&_th]:bg-muted/35 [&_th]:px-2.5 [&_th]:py-1.5 [&_th]:text-left [&_th]:text-xs [&_th]:font-medium [&_th]:text-muted-foreground">
+      {children}
+    </table>
+  </div>;
+}
 export function Tabs({
   items,
   active,
   onChange,
+  compact = false,
 }: {
   items: string[];
   active: string;
   onChange(value: string): void;
+  compact?: boolean;
 }) {
   return (
-    <div role="tablist" className="flex flex-wrap gap-1 border-b pb-2">
+    <div role="tablist" className={`flex flex-wrap gap-1 border-b ${compact ? "pb-1" : "pb-2"}`}>
       {items.map((item) => (
         <Button
           key={item}
           role="tab"
+          size={compact ? "sm" : "default"}
           aria-selected={active === item}
           variant={active === item ? "secondary" : "ghost"}
           onClick={() => onChange(item)}

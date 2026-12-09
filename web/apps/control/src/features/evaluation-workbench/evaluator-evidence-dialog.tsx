@@ -1,5 +1,5 @@
 import {useEffect, useState} from 'react';
-import {AgentEvaluationEvidence, EvaluatorMethod, type EvaluatorBinding} from './agent-evaluation-evidence';
+import {AgentEvaluationEvidence, type EvaluatorBinding} from './agent-evaluation-evidence';
 import type {SampleResult, Score} from './contracts';
 import {executionApi} from './remote';
 import {Button, Field, Modal, Select} from './ui';
@@ -56,11 +56,11 @@ export function EvaluatorEvidenceDialog({binding, benchmarkName, projectId, samp
         trigger.focus({preventScroll:true});
       }
     }}>
-    <EvaluatorMethod binding={binding}/>
     {error ? <p role="alert" className="text-sm text-destructive">{error} <Button variant="outline" onClick={()=>{setError('');setRetry(value=>value+1);}}>Retry</Button></p>
       : !result && <p role="status" className="text-sm">Loading benchmark samples…</p>}
     {result && <div className="flex flex-wrap items-end gap-3">
-      {samples.length>0 && <Field label="Sample"><Select value={sample?.id} onChange={event=>setSelectedId(event.target.value)}>
+      {samples.length===1 && pageCount===1 && <p className="text-sm text-muted-foreground">1 sample in this benchmark</p>}
+      {(samples.length>1 || (samples.length>0 && pageCount>1)) && <Field label="Sample"><Select value={sample?.id} onChange={event=>setSelectedId(event.target.value)}>
         {samples.map(item=>{
           const score=item.scores[0];
           return <option value={item.id} key={item.id}>{item.caseid??item.id} · {score ? `${score.passed?'PASS':'FAIL'} · ${score.value.toFixed(2)}` : 'No evaluator result'}</option>;

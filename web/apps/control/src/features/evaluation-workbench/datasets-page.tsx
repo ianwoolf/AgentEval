@@ -1,6 +1,6 @@
 import {DeleteResource} from './delete-resource';
 import {useCurrentProjectId} from '@/hooks/use-project';
-import {resourceType, TargetTypeBadge, TargetTypeFilter, TargetTypeSelect, useTargetTypes, type TargetType, type TypeFilter} from './target-types';
+import {resourceType, TargetTypeFilter, TargetTypeSelect, targetLabels, useTargetTypes, type TargetType, type TypeFilter} from './target-types';
 import {datasetCoverage} from "./dataset-scoring";
 import {CriteriaEditor,CriteriaSummary} from "./criteria-ui";
 import {readCriteria} from "./criteria";
@@ -13,6 +13,7 @@ import { useWorkbench } from "./provider";
 import { ImportDialog } from "./import-dialog";
 import {
   Button,
+  CatalogTable,
   Empty,
   ErrorText,
   Field,
@@ -63,9 +64,11 @@ export function DatasetsPage({benchmarkLabels=false, agentWorkspace=false}:{benc
   return (
     <Frame
       title={benchmarkLabels?"Benchmarks":"Datasets"}
-      description={benchmarkLabels?"Manage reusable benchmark cases and publish versions for evaluation datasets.":"Reusable evaluation data."}
+      description={agentWorkspace?"":benchmarkLabels?"Manage reusable benchmark cases and publish versions for evaluation datasets.":"Reusable evaluation data."}
+      compact={agentWorkspace}
       action={
         <Button
+          size={agentWorkspace?"sm":"default"}
           disabled={!ready}
           onClick={() =>
             setSelected({
@@ -120,28 +123,51 @@ export function DatasetsPage({benchmarkLabels=false, agentWorkspace=false}:{benc
       }
     >
       <ErrorText message={error}/>
-      <div className="flex flex-wrap items-end gap-3">
+      <div className={agentWorkspace
+        ? "flex flex-wrap items-center gap-2"
+        : "flex flex-wrap items-end gap-3"}>
       <Input
-        aria-label="Search datasets"
+        aria-label={agentWorkspace?"Search benchmarks":"Search datasets"}
         placeholder="Search name, objective or tags…"
-        className="max-w-md"
+        className={agentWorkspace?"h-8 min-w-36 flex-1":"max-w-md"}
         value={search}
         onChange={(e) => setSearch(e.target.value)}
       />
-      <Select aria-label="Filter by evaluation" className="w-64" value={targetFilter} onChange={(e) => setTargetFilter(e.target.value)}>
+      <Select aria-label="Filter by evaluation" className={agentWorkspace?"h-8 max-w-48":"w-64"} value={targetFilter} onChange={(e) => setTargetFilter(e.target.value)}>
         <option value="">All evaluations</option>
         <option value="__unassigned">Not used by an evaluation</option>
         {state.targets.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}
       </Select>
-      <span className="text-xs text-muted-foreground">{datasets.length} datasets</span>
-      {agentWorkspace && <TargetTypeFilter value={typeFilter} onChange={setTypeFilter}/>}
+      {agentWorkspace && <TargetTypeFilter value={typeFilter} onChange={setTypeFilter} className="h-8 w-auto"/>}
+      <span className="whitespace-nowrap text-xs text-muted-foreground">{datasets.length} {agentWorkspace?"benchmarks":"datasets"}</span>
       </div>
       {!ready ? !error && <p role="status">Loading target types…</p> : datasets.length ? (
-        <Table>
+        agentWorkspace ? <CatalogTable>
+          <thead><tr><th>Benchmark</th><th className="w-14">Cases</th><th className="w-20">Version</th>
+            <th className="w-[22%]">Used by</th><th className="w-[7.25rem]">Actions</th></tr></thead>
+          <tbody>{datasets.map(d=>{
+            const version = d.versions.at(-1);
+            const usage = usedBy(d.id).map(target=>target.name).join(', ');
+            const detail = [targetLabels[typeOf(d.id)],d.draft.objective,...d.draft.tags].filter(Boolean).join(' · ');
+            return <tr key={d.id}>
+              <td>
+                <button type="button" className="block max-w-full truncate text-left font-medium hover:underline"
+                  title={d.draft.name} onClick={()=>setSelected(clone(d))}>{d.draft.name}</button>
+                <p className="truncate text-xs text-muted-foreground" title={detail}>{detail}</p>
+              </td>
+              <td className="tabular-nums" title="Draft cases">{d.draft.rows.length}</td>
+              <td className="whitespace-nowrap text-xs">{version?`v${version.version}`:'Draft'}</td>
+              <td><p className="truncate text-xs text-muted-foreground" title={usage}>{usage || '—'}</p></td>
+              <td><div className="flex items-center gap-0.5">
+                <Button size="xs" variant="ghost" onClick={()=>setSelected(clone(d))}>Manage</Button>
+                <DeleteResource compact collection="datasets" id={d.id} name={d.draft.name}/>
+              </div></td>
+            </tr>;
+          })}</tbody>
+        </CatalogTable> : <Table>
           <thead>
             <tr>
               <th>Dataset</th>
-              {agentWorkspace && <th>Target type</th>}
               <th>Purpose & acceptance criteria</th>
               <th>Draft records</th>
               <th>Published</th>
@@ -169,7 +195,6 @@ export function DatasetsPage({benchmarkLabels=false, agentWorkspace=false}:{benc
                     </div>
                   </div>
                 </td>
-                {agentWorkspace && <td><TargetTypeBadge type={typeOf(d.id)}/></td>}
                 <td className="max-w-sm"><p className="font-medium">{d.draft.objective}</p></td>
                 <td>{d.draft.rows.length}</td>
                 <td>

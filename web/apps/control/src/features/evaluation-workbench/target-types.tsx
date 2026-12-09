@@ -41,9 +41,9 @@ export function useTargetTypes(project: string, editable = false) {
   return {tags, ready, error, saveType};
 }
 
-export function TargetTypeFilter({value, onChange, types = ['guardrail','agent','workflow']}:
-  {value: TypeFilter; onChange(value: TypeFilter): void; types?: TargetType[]}) {
-  return <Select aria-label="Filter by target type" className="w-48" value={value} onChange={event => onChange(event.target.value as TypeFilter)}>
+export function TargetTypeFilter({value, onChange, types = ['guardrail','agent','workflow'], className = 'w-48'}:
+  {value: TypeFilter; onChange(value: TypeFilter): void; types?: TargetType[]; className?: string}) {
+  return <Select aria-label="Filter by target type" className={className} value={value} onChange={event => onChange(event.target.value as TypeFilter)}>
     <option value="all">All target types</option>
     {types.map(type => <option key={type} value={type}>{targetLabels[type]}</option>)}
   </Select>;

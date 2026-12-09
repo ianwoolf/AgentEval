@@ -1,4 +1,5 @@
 import {Fragment, useEffect, useState} from 'react';
+import {Plus, X} from 'lucide-react';
 import {useCurrentProjectId} from '@/hooks/use-project';
 import {executionApi, executionPages} from './remote';
 import {Button, Empty, ErrorText, Field, Frame, Input, Modal, Pill, Select, Table} from './ui';
@@ -65,6 +66,7 @@ export function AgentEvaluationsPage({section, datasetId, manage, onSectionChang
   const [configurations, setConfigurations] = useState<EvaluationConfiguration[]>([]);
   const [draft, setDraft] = useState<AgentDataset>(newDraft);
   const [editing, setEditing] = useState(false);
+  const [picker, setPicker] = useState<{kind:'benchmark'} | {kind:'evaluator'; benchmarkId:string} | null>(null);
   const [expanded, setExpanded] = useState('');
   const [evaluationType, setEvaluationType] = useState<AgentType>('agent');
   const [evaluationAction, setEvaluationAction] = useState<'configure'|'trigger'|null>(null);
@@ -124,6 +126,12 @@ export function AgentEvaluationsPage({section, datasetId, manage, onSectionChang
   const matchesType = (dataset: AgentDataset, resource: TypeResource, id: string) =>
     !dataset.target_type || typeOf(resource, id) === dataset.target_type;
   const matchesDraft = (resource: TypeResource, id: string) => matchesType(draft, resource, id);
+  const addableBenchmarks = benchmarks.flatMap(item=>{
+    const latest=item.versions.at(-1);
+    return latest && matchesDraft('benchmarks', item.id) && !draft.benchmarks.some(member=>member.dataset_id===item.id)
+      ? [{id:item.id, latest}] : [];
+  });
+  const canAddBenchmark = draft.benchmarks.length<20 && addableBenchmarks.length>0;
   const runnable = (dataset: AgentDataset) => dataset.benchmarks.length > 0 && dataset.benchmarks.every(member =>
     matchesType(dataset, 'benchmarks', member.dataset_id) &&
     benchmarks.some(item => item.id === member.dataset_id && item.versions.some(v => v.version === member.dataset_version)) &&
@@ -192,6 +200,7 @@ export function AgentEvaluationsPage({section, datasetId, manage, onSectionChang
   }
 
   function edit(dataset: AgentDataset) {
+    setPicker(null);
     change(dataset);
     setError('');
     setEditing(true);
@@ -339,78 +348,118 @@ export function AgentEvaluationsPage({section, datasetId, manage, onSectionChang
         })}</tbody>
       </Table>
       {!datasets.some(dataset=>typeFilter==='all'||datasetType(dataset)===typeFilter) && <Empty>No datasets match this target type.</Empty>}
-      {editing && <Modal title={saved?'Configure dataset':'New dataset'} description="Set the benchmark versions and evaluators for this dataset."
-        onClose={()=>{if(!busy){setEditing(false);setError('');}}}>
-      <fieldset disabled={busy} className="space-y-3">
-      <ErrorText message={error}/>
-      <TargetTypeSelect value={datasetType(draft)} types={agentTypes} onChange={type=>
-        change({...draft,target_type:type as AgentType})}/>
-      <Field label="Dataset name"><Input maxLength={200} value={draft.name} onChange={event => change({...draft, name: event.target.value})}/></Field>
-      <Field label="Add benchmark"><Select value="" disabled={draft.benchmarks.length >= 20} onChange={event => {
-        const item = benchmarks.find(benchmark => benchmark.id === event.target.value);
-        const version = item?.versions.at(-1);
-        if (item && version) change({...draft, benchmarks: [...draft.benchmarks, selectBenchmark(item.id, version)]});
-      }}>
-        <option value="">Select a published benchmark</option>
-        {benchmarks.filter(item => matchesDraft('benchmarks',item.id) && !draft.benchmarks.some(member => member.dataset_id === item.id)).map(item =>
-          <option key={item.id} value={item.id}>{item.versions.at(-1)?.name}</option>)}
-      </Select></Field>
-      {draft.benchmarks.map((member, index) => {
-        const item = benchmarks.find(benchmark => benchmark.id === member.dataset_id);
-        const version = item?.versions.find(value => value.version === member.dataset_version);
-        const matchingEvaluators = evaluators.filter(scorer => matchesDraft('evaluators', scorer.id));
-        const remainingEvaluators = matchingEvaluators.filter(scorer => !member.evaluators.some(pin => pin.scorer_id === scorer.id));
-        const atLimit = member.evaluators.length >= 25;
-        const evaluatorPlaceholder = atLimit ? 'Evaluator limit reached'
-          : remainingEvaluators.length ? 'Select an evaluator version'
-          : matchingEvaluators.length ? 'All matching evaluators are selected'
-          : 'No published evaluators match this target type';
-        const evaluatorHint = matchingEvaluators.length === 0
-          ? 'Publish an evaluator with the same Target type in Evaluators.'
-          : '';
-        return <section key={member.dataset_id} className="space-y-3 rounded-lg border p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-semibold">{version?.name ?? member.dataset_id}</h2>
-            <TargetTypeBadge type={typeOf('benchmarks',member.dataset_id)}/>
-            <Button variant="ghost" onClick={() => change({...draft, benchmarks: draft.benchmarks.filter((_, i) => i !== index)})}>Remove benchmark</Button>
+      {editing && <Modal title={saved?'Configure dataset':'New dataset'}
+        description="Choose benchmark and evaluator versions." compact
+        onClose={()=>{if(!busy){setEditing(false);setError('');}}}
+        footer={<div className="flex justify-end gap-2">
+          <Button size="sm" variant="outline" disabled={busy} onClick={()=>{setEditing(false);setError('');}}>Cancel</Button>
+          <Button size="sm" disabled={busy || !dirty || !draft.name.trim() || !runnable(draft)}
+            onClick={()=>void save()}>Save dataset</Button>
+        </div>}>
+        <fieldset disabled={busy} className="space-y-3">
+          <ErrorText message={error}/>
+          <div className="grid grid-cols-[minmax(0,1fr)_7.5rem] items-end gap-3 [&_input]:h-8 [&_label]:gap-1 [&_select]:h-8">
+            <Field label="Dataset name"><Input maxLength={200} value={draft.name}
+              onChange={event=>change({...draft,name:event.target.value})}/></Field>
+            <TargetTypeSelect value={datasetType(draft)} types={agentTypes} onChange={type=>{
+              setPicker(null);
+              change({...draft,target_type:type as AgentType});
+            }}/>
           </div>
-          <Field label="Benchmark version"><Select value={member.dataset_version} onChange={event => {
-            const selected = item?.versions.find(value => value.version === Number(event.target.value));
-            if (selected) setMember(index, selectBenchmark(member.dataset_id, selected));
-          }}>
-            {!version && <option value={member.dataset_version}>v{member.dataset_version} · unavailable</option>}
-            {item?.versions.map(value => <option key={value.version} value={value.version}>v{value.version} · {value.cases} cases</option>)}
-          </Select></Field>
-          <h3 className="text-sm font-medium">Selected evaluators ({member.evaluators.length})</h3>
-          {!member.evaluators.length && <p className="text-sm text-muted-foreground">Select at least one evaluator for this benchmark.</p>}
-          <ul className="space-y-1" aria-label="Selected evaluators">{member.evaluators.map(pin => {
-            const scorer = evaluators.find(value => value.id === pin.scorer_id)?.versions.find(value => value.version === pin.scorer_version);
-            const suggested = version?.suggested_evaluators.some(value => value.scorer_id === pin.scorer_id && value.scorer_version === pin.scorer_version);
-            return <li key={pin.scorer_id} className="flex items-center gap-2 text-sm">
-              <span>{scorer?.name ?? pin.scorer_id} · v{pin.scorer_version}{scorer?.engine === 'git' && ' · Git script'}{(!scorer || scorer.unavailable) && ` · ${scorer?.unavailable ?? 'Unavailable'}`}</span>
-              {suggested && <Pill>Benchmark default</Pill>}
-              <Button size="sm" variant="ghost" aria-label={`Remove ${scorer?.name ?? pin.scorer_id}`} onClick={() =>
-                setMember(index, {...member, evaluators: member.evaluators.filter(value => value.scorer_id !== pin.scorer_id)})}>Remove</Button>
-            </li>;
-          })}</ul>
-          <Field label="Add evaluator" hint={evaluatorHint}><Select value="" disabled={atLimit || !remainingEvaluators.length}
-            className="disabled:bg-muted disabled:text-muted-foreground" onChange={event => {
-              if (!event.target.value) return;
-              const [scorer_id, scorer_version] = JSON.parse(event.target.value);
-              setMember(index, {...member, evaluators: [...member.evaluators, {scorer_id, scorer_version}]});
-            }}>
-            <option value="">{evaluatorPlaceholder}</option>
-            {remainingEvaluators.flatMap(scorer => scorer.versions.map(value =>
-              <option key={pinValue(scorer.id, value.version)} value={pinValue(scorer.id, value.version)} disabled={!!value.unavailable}>
-                {value.name} · v{value.version}{value.engine && ` · ${value.engine === 'git' ? 'Git script' : value.engine}`}{value.unavailable && ` · ${value.unavailable}`}
-              </option>))}
-          </Select></Field>
-        </section>;
-      })}
-      <div className="flex flex-wrap gap-2">
-        <Button disabled={busy || !dirty || !draft.name.trim() || !runnable(draft)} onClick={() => void save()}>Save dataset</Button>
-      </div>
-      </fieldset>
+          <div className="flex items-center justify-between gap-2 border-b pb-1.5">
+            <h2 className="text-sm font-semibold">Benchmarks <span className="font-normal text-muted-foreground">({draft.benchmarks.length})</span></h2>
+            {canAddBenchmark && <Button size="xs" variant="outline" aria-expanded={picker?.kind==='benchmark'}
+              onClick={()=>setPicker(picker?.kind==='benchmark'?null:{kind:'benchmark'})}>
+              <Plus size={14}/> Add benchmark
+            </Button>}
+          </div>
+          {picker?.kind==='benchmark' && canAddBenchmark && <div aria-label="Available benchmarks" role="group"
+            className="max-h-44 divide-y overflow-y-auto rounded-md border bg-muted/20">
+            {addableBenchmarks.map(({id,latest})=><button key={id} type="button"
+              className="flex w-full flex-wrap items-baseline justify-between gap-x-3 px-3 py-1.5 text-left text-sm hover:bg-muted focus-visible:outline-2"
+              onClick={()=>{
+                change({...draft,benchmarks:[...draft.benchmarks,selectBenchmark(id,latest)]});
+                setPicker(null);
+              }}>
+              <span className="font-medium">{latest.name}</span>
+              <span className="text-xs text-muted-foreground">v{latest.version} · {latest.cases} {latest.cases===1?'case':'cases'}</span>
+            </button>)}
+          </div>}
+          {!draft.benchmarks.length && picker?.kind!=='benchmark' && <p className="py-2 text-sm text-muted-foreground">
+            {canAddBenchmark?'Add a benchmark to choose its evaluators.':'No published benchmarks match this target type.'}
+          </p>}
+          <div className="space-y-2">
+            {draft.benchmarks.map((member, index) => {
+              const item = benchmarks.find(benchmark => benchmark.id === member.dataset_id);
+              const version = item?.versions.find(value => value.version === member.dataset_version);
+              const matchingEvaluators = evaluators.filter(scorer => matchesDraft('evaluators',scorer.id));
+              const remaining = matchingEvaluators.filter(scorer => !member.evaluators.some(pin=>pin.scorer_id===scorer.id));
+              const canAddEvaluator = member.evaluators.length<25 && remaining.some(scorer=>scorer.versions.some(value=>!value.unavailable));
+              const choosing = picker?.kind==='evaluator' && picker.benchmarkId===member.dataset_id;
+              return <section key={member.dataset_id} className="rounded-md border">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b bg-muted/25 px-2.5 py-1.5">
+                  <h3 className="min-w-0 flex-1 break-words text-sm font-semibold">{version?.name??member.dataset_id}</h3>
+                  <Select aria-label="Benchmark version" className="h-7 w-auto px-1.5 text-xs" value={member.dataset_version}
+                    onChange={event=>{
+                      const selected = item?.versions.find(value=>value.version===Number(event.target.value));
+                      if (selected) {
+                        setMember(index,selectBenchmark(member.dataset_id,selected));
+                        setPicker(null);
+                      }
+                    }}>
+                    {!version && <option value={member.dataset_version}>v{member.dataset_version} · unavailable</option>}
+                    {item?.versions.map(value=><option key={value.version} value={value.version}>
+                      v{value.version} · {value.cases} {value.cases===1?'case':'cases'}
+                    </option>)}
+                  </Select>
+                  <Button size="icon-sm" variant="ghost" aria-label={`Remove benchmark ${version?.name??member.dataset_id}`} onClick={()=>{
+                    change({...draft,benchmarks:draft.benchmarks.filter((_,i)=>i!==index)});
+                    setPicker(null);
+                  }}><X size={15}/></Button>
+                </div>
+                <div className="px-2.5 py-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-xs font-medium text-muted-foreground">Evaluators ({member.evaluators.length})</h4>
+                    {canAddEvaluator && <Button size="xs" variant="ghost" aria-expanded={choosing}
+                      onClick={()=>setPicker(choosing?null:{kind:'evaluator',benchmarkId:member.dataset_id})}>
+                      <Plus size={14}/> Add evaluator
+                    </Button>}
+                  </div>
+                  {member.evaluators.length===0 && <p className="py-1 text-sm text-muted-foreground">
+                    {canAddEvaluator?'Add at least one evaluator.':'No published evaluator is available for this benchmark.'}
+                  </p>}
+                  <ul className="divide-y" aria-label="Selected evaluators">{member.evaluators.map(pin=>{
+                    const scorer = evaluators.find(value=>value.id===pin.scorer_id)?.versions.find(value=>value.version===pin.scorer_version);
+                    const suggested = version?.suggested_evaluators.some(value=>value.scorer_id===pin.scorer_id && value.scorer_version===pin.scorer_version);
+                    return <li key={pin.scorer_id} className="flex min-h-8 items-center gap-2 text-sm">
+                      <div className="min-w-0 flex-1 break-words py-1">
+                        {scorer?.name??pin.scorer_id} <span className="text-xs text-muted-foreground">v{pin.scorer_version}
+                          {scorer?.engine==='git' && ' · Git script'}</span>
+                        {suggested && <span className="ml-2 text-xs text-muted-foreground">Benchmark default</span>}
+                        {(!scorer || scorer.unavailable) && <p className="text-xs text-destructive">{scorer?.unavailable??'Unavailable'}</p>}
+                      </div>
+                      <Button size="icon-sm" variant="ghost" aria-label={`Remove ${scorer?.name??pin.scorer_id}`} onClick={()=>
+                        setMember(index,{...member,evaluators:member.evaluators.filter(value=>value.scorer_id!==pin.scorer_id)})}><X size={14}/></Button>
+                    </li>;
+                  })}</ul>
+                  {choosing && canAddEvaluator && <Select aria-label="Choose evaluator version"
+                    className="mt-1 h-8 w-full text-xs" value="" onChange={event=>{
+                      if (!event.target.value) return;
+                      const [scorer_id,scorer_version] = JSON.parse(event.target.value);
+                      setMember(index,{...member,evaluators:[...member.evaluators,{scorer_id,scorer_version}]});
+                      setPicker(null);
+                    }}>
+                    <option value="">Choose an evaluator version</option>
+                    {remaining.flatMap(scorer=>scorer.versions.map(value=>
+                      <option key={pinValue(scorer.id,value.version)} value={pinValue(scorer.id,value.version)} disabled={!!value.unavailable}>
+                        {value.name} · v{value.version}{value.engine && ` · ${value.engine==='git'?'Git script':value.engine}`}{value.unavailable && ` · ${value.unavailable}`}
+                      </option>))}
+                  </Select>}
+                </div>
+              </section>;
+            })}
+          </div>
+        </fieldset>
       </Modal>}
       </Frame>}
     </fieldset>}
